@@ -1,5 +1,7 @@
 # Ichabod
 
+![Your rep called it a commit. The buyer never did.](docs/cover.jpg)
+
 **Your sales calls, read closely.** Free, and it lives in Claude.
 
 Ichabod reads the transcripts your recorder already makes and tells you which deals are real, what nobody has asked, and one thing to do better next time. Every claim comes with the exact words, checked against the transcript.
