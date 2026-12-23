@@ -1,0 +1,19 @@
+{
+  "name": "ichabod",
+  "displayName": "Ichabod",
+  "version": "0.1.0",
+  "description": "Your sales calls, read closely. Which deals are real, what nobody asked, and one thing to do better next time. Works with any recorder, and every claim comes with the buyer's exact words. Free.",
+  "author": {
+    "name": "Mark Lerner"
+  },
+  "license": "MIT",
+  "keywords": [
+    "sales",
+    "calls",
+    "coaching",
+    "forecast",
+    "conversation-intelligence",
+    "transcripts",
+    "deals"
+  ]
+}

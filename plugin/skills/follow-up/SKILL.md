@@ -1,0 +1,21 @@
+---
+name: follow-up
+description: >
+  Writes the follow-up after a sales call and the prep before the next one, from what was
+  actually said. Use when the user says "write the follow-up", "recap email", "prep me for my
+  call with", "what should I ask", "what did we promise", or "hand this account over".
+---
+
+# Follow-up and prep
+
+`C` is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder with calls.json>`. If the call isn't in yet, add and read it first (`${CLAUDE_PLUGIN_ROOT}/skills/calls/SKILL.md`).
+
+**Follow-up.** Short enough to read on a phone. Their problem in their words, what each side agreed to do with dates, one question if something important is still unknown. Nothing that wasn't said, no prices or promises the user didn't make. Leave a draft; the user sends it.
+
+**Prep.** `C deal <deal>`, then the last call. On one screen:
+- What to get out of this call: the one unknown that matters most.
+- What they said last time, quoted, and what we promised and whether it was done.
+- What they were worried about and left unanswered.
+- Three questions, written to be said out loud, for what the buyer hasn't told us. Never ask what they have already answered.
+
+**Handover.** The deal, everyone on it, what was promised, what they care about, in the buyer's own words, with the calls to listen to.
