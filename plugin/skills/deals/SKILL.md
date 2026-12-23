@@ -3,7 +3,7 @@ name: deals
 description: >
   Shows what is really going on with open deals, from what buyers said on calls: which are at
   risk and why, what nobody has asked yet, who signs, and what to do next. Use when the user
-  says "which deals are at risk", "deal review", "what's going on with", "inspect this deal",
+  says "which deals are at risk", "deal review", "what's going on with", "what's new with", "inspect this deal",
   "what don't we know about", or "MEDDIC".
 ---
 
@@ -12,8 +12,9 @@ description: >
 `C` is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder with calls.json>`. No such folder here? Their calls may live on their page: `${CLAUDE_PLUGIN_ROOT}/skills/live/SKILL.md` brings them down, and takes changes back up before you finish. None there either: the start skill.
 
 - All of them: `C deals`, worst first (`--owner Sam`). One: `C deal hartley`.
-- Change: `C deal hartley stage=Proposal amount=41000 close=2026-03-01 owner="Sam Ortiz" call=commit`. `call` is the rep's own word: commit, likely or maybe. `touched=today` when there was contact that wasn't a call. `status=won` or `lost`.
-- A promise that was kept: `C done hartley contract`.
+- Change: `C deal hartley stage=Proposal amount=41000 close=2026-03-01 owner="Sam Ortiz" call=commit`. `call` is the rep's own word: commit, likely or maybe. `touched=today` when there was contact that wasn't a call. `status=won` or `lost` closes it today; add `close=` for another day. Ask if anything promised still has to happen.
+- A promise that was kept: `C done hartley contract`, `--on 2026-12-18` if it wasn't today.
+- The buyer named a ceiling ("under thirty five"), not a price? That isn't the amount. Ask what you will quote.
 
 First see that the numbers are fresh. If a CRM is connected, bring amounts, stages and close dates from it. If calls are waiting (`C list --unread`), read them first or say how many aren't in.
 

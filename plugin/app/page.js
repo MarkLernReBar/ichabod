@@ -82,7 +82,7 @@ function editor(d){
 const ticker=x=>db&&!D.calls[x.call]?.gone?` <button class="tick" data-done="${E(x.call)}" data-line="${x.line}" data-what="${E(x.what)}">Mark done</button>`:'';
 P.add=()=>['Add a call','Paste a transcript from any recorder. Claude reads it the next time you ask.',
  `<form class="paste" id="paste"><label>What was the call?<input name="title" id="p-title" required maxlength="120" placeholder="Hartley: pilot review"></label>
-<label>When<input name="at" id="p-at" type="date" required></label><label class="wide">The transcript<textarea name="text" id="p-text" rows="12" required placeholder="Dana Reyes: Last time this took us four months."></textarea></label><button class="go">Add it</button></form>
+<label>When<input name="at" id="p-at" type="date" required></label><label class="wide">The transcript<textarea name="text" id="p-text" rows="12" required placeholder="Alex Reed: Last time this took us four months."></textarea></label><button class="go">Add it</button></form>
 ${[...waiting.values()].some(w=>w.kind=='call')?`<h2>Waiting for Claude</h2><ul class="w">${[...waiting.values()].filter(w=>w.kind=='call').map(w=>`<li>${E(w.title)}, ${day(w.at)}</li>`).join('')}</ul><p class="dim">In Claude, say “read my new calls”.</p>`:''}`];
 
 function overlay(){ // show what was changed here at once, though the risks and the forecast catch up when Claude does

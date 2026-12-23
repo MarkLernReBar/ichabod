@@ -60,7 +60,7 @@ class Base(unittest.TestCase):
         return e
 
     def start(self):
-        self.ok("init", "--name", "Acme", "--team", "Sam Ortiz <sam@acme.com>")
+        self.ok("init", "--name", "Acme", "--team", "Sam Ortiz <sam@acme.example>")
 
     def one(self, title="Hartley: pilot review", at="2026-12-21", talk=TALK, note=NOTE, **ch):
         o = self.ok("add", "-", "--title", title, "--at", at, stdin=vtt(talk))
@@ -194,6 +194,52 @@ class Calls(Base):
         self.assertIn("erased", self.no("add", "-", "--at", "2026-12-21", "--source", "zoom:9", stdin=vtt(TALK[:3])))
         self.assertIn("added", self.ok("add", "-", "--title", "Hartley", "--at", "2026-12-21", "--again", stdin=vtt()))
 
+    def test_erasing_a_deal_takes_its_calls(self):
+        self.start()
+        i = self.one()
+        self.assertIn("still here", self.ok("forget", self.one("Extra", talk=TALK[:3] + [("Sam Ortiz", 23, "I'll send the contract on Thursday")], facts=[]), "--yes"))
+        self.assertIn(i, self.no("forget", "Hartley", "--deal"))
+        self.ok("forget", "Hartley", "--deal", "--yes")
+        self.assertNotIn("hartley", "".join(read(os.path.join(p, f)) for p, _, F in os.walk(self.d) for f in F).lower())
+        self.ok("deal", "Hartley fleet", "amount=5")  # a new start is a new deal
+        self.assertIn("1 open deal, $5", self.ok("deals"))
+
+    def test_a_win_counts_when_it_was_won(self):
+        self.start()
+        self.one()
+        self.ok("deal", "Hartley", "amount=30000", "close=2027-02-15")
+        self.ok("deal", "Hartley", "amount=27000", "status=won")
+        self.assertIn("Already won: $27,000", self.ok("forecast"))
+        self.ok("deal", "Hartley", "status=won", "close=2026-12-01")
+        self.assertIn("2026-12-01", self.ok("deal", "Hartley"))
+
+    def test_dates_in_file_names(self):
+        for n, d in (("oakmoor discovery 21 dec", "2026-12-21"), ("Dec 24th call", "2025-12-24"), ("GMT20261209-150000", "2026-12-09"), ("march 3 2026", "2026-03-03"), ("31 feb", None), ("Marco 12 vans", None), ("room 7", None)):
+            self.assertEqual(C.date_in(n), d, n)
+
+    def test_a_call_read_badly_can_be_put_right(self):
+        self.start()
+        o = self.ok("add", "-", "--title", "Colin", "--at", "2026-12-22", stdin="so hi colin thanks for joining and what would you need to see to say yes well i would need it under thirty five and the old records scanned in")
+        self.assertIn("ONLY ONE VOICE", o)
+        i = o.split("added ")[1].split(":")[0]
+        self.ok("add", "-", "--replace", i, stdin="Sam Ortiz: what would you need to see to say yes\nColin Reeve: i would need it under thirty five")
+        self.assertIn("Colin Reeve (them)", self.ok("read", i))
+        self.assertIn("1 call\n", self.ok("list"))
+
+    def test_typed_with_dashes_and_split_names(self):
+        self.start()
+        o = self.ok("add", "-", "--at", "2026-12-22", stdin="PS - hi colin thanks for joining\nCR - no problem - glad to\nPS - what do you need\nCR - we looked at Sam Sara last spring")
+        self.assertIn("PS (WHOSE SIDE?), CR (WHOSE SIDE?)", o)
+        self.assertIn("1 lines", self.ok("find", "samsara"))
+        self.assertIn("0 lines", self.ok("find", "samsung"))
+
+    def test_an_open_page_keeps_up(self):
+        self.start()
+        self.one()
+        self.ok("view")
+        self.ok("deal", "Hartley", "stage=Zebra")
+        self.assertIn("Zebra", read(os.path.join(self.d, "calls.html")))
+
     def test_page_holds_hostile_words_safely(self):
         self.start()
         self.one(title="</script><img src=x onerror=alert(1)>", talk=TALK + [("Dana Reyes", 60, "</script><script>alert(1)</script>")])
@@ -321,7 +367,7 @@ class Cloud(Base):
         self.down(self.db, self.other)
         self.d = self.home
         i = os.listdir(os.path.join(self.d, "calls"))[0][:-5]
-        self.assertIn("still on the live page", self.ok("forget", i, "--yes"))
+        self.assertIn("It is still on the live page", self.ok("forget", i, "--yes"))
         self.up(self.db)
         self.assertNotIn("Priya", json.dumps(self.db.d))
         self.down(self.db, self.other)
@@ -340,6 +386,21 @@ class Cloud(Base):
         self.down(self.db)
         self.up(self.db)
         self.assertNotIn("Priya", json.dumps(self.db.d))
+
+    def test_an_erased_deal_stays_erased_everywhere(self):
+        self.there_and_back()
+        self.down(self.db, self.other)
+        self.ok("deal", "Hartley", "amount=9")
+        self.one("Later", talk=TALK[:3] + [("Sam Ortiz", 23, "I'll send the contract on Thursday")], facts=[])
+        self.d = self.home
+        self.ok("forget", "Hartley", "--deal", "--yes")
+        self.up(self.db)
+        self.assertNotIn("hartley", json.dumps(self.db.d).lower())
+        self.down(self.db, self.other)
+        self.assertIn("0 open deals", self.ok("deals"))
+        self.assertIn("Every quote", self.ok("check"))
+        self.up(self.db)
+        self.assertNotIn("hartley-fleet", json.dumps(self.db.d).lower())
 
     def test_long_calls_are_kept_in_parts(self):
         self.start()

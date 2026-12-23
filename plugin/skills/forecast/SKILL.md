@@ -16,6 +16,6 @@ description: >
 - **Partly backed**: they have told us at least half of what matters.
 - **Taken on trust**: the rest. It may well close. Nobody on the buying side has said why it would.
 
-Give the number that is backed, the gap to the target if there is one, and the two or three deals that decide it, each with the one thing to find out this week. `THE REP CALLS THIS COMMIT` on a deal that isn't backed is the most useful line there is: lead with it.
+Ask what the target is, and what has already closed, if they haven't said: neither is stored here. Give the number that is backed, the gap to the target if there is one, and the two or three deals that decide it, each with the one thing to find out this week. `THE REP CALLS THIS COMMIT` on a deal that isn't backed is the most useful line there is: lead with it.
 
 Never multiply amounts by made-up odds, and never promise a number. If deals have no amount, no date or no calls, say how much of the pipeline that is, because the forecast can't see it.

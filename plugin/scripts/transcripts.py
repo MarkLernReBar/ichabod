@@ -205,6 +205,19 @@ def lines(s, call):
             now = secs(l)[0]
         elif cur:
             cur["text"] += " " + l.strip()
+    if not call["turns"]:  # "PS - hi Colin", as people type it
+        got = [re.match(r"^\s*(\S[^\n]{0,29}?)\s+[-–—]\s+(\S.*)$", l) for l in L]
+        n = {}
+        for m in got:
+            if m and name_like(m[1]):
+                n[m[1]] = n.get(m[1], 0) + 1
+        voices = {k for k, v in n.items() if v > 1}
+        if 2 <= len(voices) <= 12 and got and sum(n[k] for k in voices) >= .5 * sum(bool(l.strip()) for l in L):
+            for l, m in zip(L, got):
+                if m and m[1] in voices:
+                    call["turns"].append({"t": None, "end": None, "who": m[1], "text": m[2]})
+                elif l.strip() and call["turns"]:
+                    call["turns"][-1]["text"] += " " + l.strip()
     if not call["turns"] and len(s.split()) > 20:
         for p in re.split(r"\n\s*\n", s):
             call["turns"].append({"t": None, "end": None, "who": "", "text": " ".join(p.split())})

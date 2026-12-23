@@ -12,12 +12,12 @@ Get from nothing to "here is what is wrong with your deals" in one sitting. Ask 
 
 1. **Where it lives.** Look for what is already there first: a folder with a `calls.json`, or an artifact of theirs named "<Business> calls". Found one? Use it.
    - A folder that stays, one the user has connected or is working in: use a subfolder called `calls`.
-   - No such folder, as in most chats: it lives on a private page of theirs, with its own database, which any later chat and their phone can open. Work in a folder here and follow `${CLAUDE_PLUGIN_ROOT}/skills/live/SKILL.md` to create the page as soon as the first call is read, and send it up. Tell them in one line; don't make it a question.
+   - No such folder, as in most chats: it lives on a private page of theirs, with its own database, which any later chat and their phone can open. Work in a folder here and follow `${CLAUDE_PLUGIN_ROOT}/skills/live/SKILL.md` to create the page once the first calls are read, and send it up before you reply. Tell them in one line; don't make it a question.
    - Neither a lasting folder nor a way to publish a page with a database? Say plainly that this will vanish with the conversation and that connecting a folder fixes it. Carry on if they want a look.
 2. **Where calls come from.** Any recorder will do, Ichabod doesn't record. See what is connected: Claude's own meeting notes, Zoom, Fathom, Granola, Fireflies, Otter, tl;dv, Read AI, Google Meet or Teams transcripts in a drive, Gong itself. Pasted text and files work too.
    Nothing connected and nothing pasted? Ask which one they use and suggest that connector.
-3. **Who is on the team.** Take the user's name and email from what you can see (the recorder's account, their calendar), and colleagues who host calls. Confirm the list in one line, don't interview.
-   `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder> init --name "Acme sales" --team "Sam Ortiz <sam@acme.com>" --team "..."`
+3. **Who is on the team.** Take the user's name and email from what you can see (the recorder's account, their calendar), and colleagues who host calls. Confirm the list in one line, don't interview. An email you don't know can wait: a name is enough. Set the currency they sell in; without it, it is dollars.
+   `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder> init --name "Acme sales" --currency GBP --team "Sam Ortiz <sam@acme.com>" --team "..."`
 4. **Bring in the last 30 days**, at most 20 calls with people outside the company. Follow `${CLAUDE_PLUGIN_ROOT}/skills/calls/SKILL.md` to add and read them. More than ten? Read the ones on open deals first and say how many are left.
 5. **Deals.** If a CRM is within reach (Horseman, HubSpot, Salesforce), take each deal's amount, stage, close date and owner from there. Otherwise ask for those once, in one list, after showing what the calls gave.
 6. **Show it.** Lead with the two or three things they didn't know: a deal the buyer never put a date on, a promise that was missed, a rival mentioned twice. Quote the words. Then give them the live page, or `view` when it lives in a folder.

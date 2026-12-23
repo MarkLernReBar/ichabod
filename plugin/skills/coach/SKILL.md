@@ -19,7 +19,8 @@ description: >
 3. What to say instead, in their own way of talking, at that exact moment.
 4. What to try on the next real call, by name if you know it.
 
-- Fewer than three calls: talk about those calls, not about the person.
+- Fewer than three calls: talk about those calls, not about the person. One habit is still worth raising, as something seen on these calls.
+- In a hurry? Two moments, three questions to ask, one thing to leave with.
 - Numbers point, they don't judge. Talking 60% of a demo can be right. Read the call before you say a number is a problem, and never rank people by one.
 - Don't quote industry averages: compare with their own earlier calls, and with calls on deals they won.
 - "Worked out from word counts" means the talk time is rough. Say so.

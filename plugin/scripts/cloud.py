@@ -74,8 +74,7 @@ def sound(C, kind, i, s):
                 if not (isinstance(e["deal"], str) and isinstance(e["at"], str) and isinstance(e["set"], dict)):
                     return None
                 for k, v in e["set"].items():
-                    if k != "gone":
-                        C.deal_value(k, v)
+                    C.deal_value(k, v)
             return s
         x = json.loads(s)
         if kind == "book":
@@ -200,7 +199,12 @@ def pull(C, root, files, slug):
                 q = name + (f"--{n}" if n > 1 else "")
                 if q in st["docs"]:
                     st["docs"][q]["h"] = theirs
+    C.drop_deals(root, gone)
     b = C.Book(root)
+    for i, n in b.notes.items():  # a call read elsewhere for a deal erased here
+        if n.get("deal") and C.mark("deal " + n["deal"]) in b.gone and C.mark(i) not in b.gone:
+            n["deal"] = None
+            C.save(place(root, "notes", i), n)
     for i in [i for i in b.calls if C.mark(i) in b.gone]:
         C.erase(b, i)
         print("erased a call that was forgotten elsewhere")
@@ -220,6 +224,14 @@ def pull(C, root, files, slug):
     left = [i for i in b.calls if i not in b.notes]
     if left:
         print(f"{len(left)} to read: " + ", ".join(sorted(left)))
+
+
+def keep_text(b, i, d):
+    p = os.path.join(b.root, "from-page", re.sub(r"[^\w-]", "", i) + ".txt")
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(str(d["text"]))
+    return p
 
 
 def act(C, b, i, d):
@@ -242,14 +254,14 @@ def act(C, b, i, d):
         try:
             k, new = C.add(b, str(d["text"]), title=str(d["title"])[:200], at=str(d["at"]), source="page:" + i)
         except ValueError as e:
-            p = os.path.join(b.root, "from-page", re.sub(r"[^\w-]", "", i) + ".txt")
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            with open(p, "w", encoding="utf-8") as f:
-                f.write(str(d["text"]))
+            p = keep_text(b, i, d)
             print(f"WAITING FOR YOU: \"{str(d['title'])[:80]}\", pasted on the page, couldn't be read ({e}). It is in {p}. Put it in shape and: add {p} --source page:{i} --at {str(d['at'])[:10]} --title ...")
             return True
         if new:
             C.describe(b, k)
+            if len({x["who"] for x in b.calls[k]["turns"]}) == 1:
+                p = keep_text(b, i, d)
+                print(f"  what was pasted is in {p}")
     else:
         raise C.Oops("not something the page sends")
 

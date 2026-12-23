@@ -13,7 +13,18 @@ Ichabod reads the transcripts your recorder already makes and tells you which de
 /plugin install ichabod@ichabod
 ```
 
+Type these in Claude Code.
+
 Then say **"set up Ichabod"**, or paste a transcript and say "read this call".
+
+## What is proven, and what isn't yet
+
+This is a free beta. Be as skeptical of it as it is of your forecast.
+
+- **Tested:** the scripts on Linux, Mac and Windows; made-up calls as captions, JSON and plain text, laid out the way the common recorders do it; 300 hour-long calls in one folder; four new-user trials where Claude started from nothing, including garbled text, a transcript with instructions hidden in it and a request to erase a customer.
+- **Not proven yet:** calls from a real sales team over a real quarter, a live connection to each recorder, and a team sharing one page. How well it reads a call depends on Claude, so check the quotes before you act on something that matters. They are one tap away.
+
+Found something wrong? [Open an issue](https://github.com/MarkLernReBar/ichabod/issues). Leave real customer names and transcripts out of it.
 
 ## What is where
 

@@ -10,7 +10,7 @@ description: >
 
 `C` is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder with calls.json>`. If the call isn't in yet, add and read it first (`${CLAUDE_PLUGIN_ROOT}/skills/calls/SKILL.md`). No such folder here? Their calls may live on their page: `${CLAUDE_PLUGIN_ROOT}/skills/live/SKILL.md` brings them down, and takes changes back up before you finish. None there either: the start skill.
 
-**Follow-up.** Short enough to read on a phone. Their problem in their words, what each side agreed to do with dates, one question if something important is still unknown. Nothing that wasn't said, no prices or promises the user didn't make. Leave a draft; the user sends it.
+**Follow-up.** Short enough to read on a phone. Their problem in their words, what each side agreed to do with dates, one question if something important is still unknown. Nothing that wasn't said, no prices or promises the user didn't make. If nothing was agreed, end on the one question that gets a next step. A promise with no content ("we can sort that") needs an answer before it goes out: tell the user what to find out. Sign it as whoever was on the call. Leave a draft; the user sends it.
 
 **Prep.** `C deal <deal>`, then the last call. On one screen:
 - What to get out of this call: the one unknown that matters most.

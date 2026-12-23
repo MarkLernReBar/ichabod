@@ -9,6 +9,8 @@ Ichabod reads the transcripts your recorder already makes and tells you which de
 - **The buyer said it, or you did.** It keeps the two apart. A forecast built on what your own reps said is a hope.
 - **Coaching from your own calls**, against your earlier ones, not an industry average.
 
+To install it: `/plugin marketplace add MarkLernReBar/ichabod`, then `/plugin install ichabod@ichabod`.
+
 Say **"set up Ichabod"**, or paste a transcript and say "read this call".
 
 - **Nothing to lose.** Keep it in a folder, or on a private page of your own that opens on your phone and that any later chat can pick up. Paste a call, change a deal or tick off a promise there, and Claude files it the next time you ask.
@@ -17,8 +19,17 @@ Say **"set up Ichabod"**, or paste a transcript and say "read this call".
 
 It doesn't record, dial, send email sequences or run while nobody has asked it to, unless you schedule it. It reads what the transcript says: if the recorder misheard, so did Ichabod. A call scored by an AI is a way to start a conversation with someone, not a way to rate them.
 
+## What is proven, and what isn't yet
+
+This is a free beta. Be as skeptical of it as it is of your forecast.
+
+- **Tested:** the scripts on Linux, Mac and Windows; made-up calls as captions, JSON and plain text, laid out the way the common recorders do it; 300 hour-long calls in one folder; four new-user trials where Claude started from nothing, including garbled text, a transcript with instructions hidden in it and a request to erase a customer.
+- **Not proven yet:** calls from a real sales team over a real quarter, a live connection to each recorder, and a team sharing one page. How well it reads a call depends on Claude, so check the quotes before you act on something that matters. They are one tap away.
+
+Found something wrong? [Open an issue](https://github.com/MarkLernReBar/ichabod/issues). Leave real customer names and transcripts out of it.
+
 ## Your data
 
-Everything is plain text in one folder of yours, or in the database of one private Claude page of yours. People you add to that page as Contributors can see and change all of it. The scripts use Python's standard library, make no network connections and read no passwords. Transcripts hold what other people said: share the folder with care, tell people when you record, and use `forget` to erase a call for good, from the folder and the page.
+Everything is plain text in one folder of yours, or in the database of one private Claude page of yours. People you add to that page as Contributors can see and change all of it. The scripts use Python's standard library, make no network connections and read no passwords. Transcripts hold what other people said: share the folder with care, tell people when you record, and ask it to erase a call or a whole deal for good, from the folder and the page.
 
 MIT license. Not affiliated with any of the products named here.
