@@ -8,7 +8,7 @@ description: >
 
 # Forecast
 
-`C` is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder with calls.json>`.
+`C` is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder with calls.json>`. No such folder here? Their calls may live on their page: `${CLAUDE_PLUGIN_ROOT}/skills/live/SKILL.md` brings them down, and takes changes back up before you finish. None there either: the start skill.
 
 `C forecast`, or `--by 2026-01-31`. Bring amounts, close dates and the reps' own calls from the CRM first if it is connected.
 

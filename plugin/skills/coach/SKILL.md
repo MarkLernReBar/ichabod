@@ -9,7 +9,7 @@ description: >
 
 # Coach
 
-`C` is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder with calls.json>`.
+`C` is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder with calls.json>`. No such folder here? Their calls may live on their page: `${CLAUDE_PLUGIN_ROOT}/skills/live/SKILL.md` brings them down, and takes changes back up before you finish. None there either: the start skill.
 
 `C coach "Sam"` for one person with examples, `C coach` for everyone, `--days 90` for longer.
 

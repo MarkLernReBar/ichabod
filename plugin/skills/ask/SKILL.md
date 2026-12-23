@@ -9,7 +9,7 @@ description: >
 
 # Ask
 
-`C` is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder with calls.json>`.
+`C` is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder with calls.json>`. No such folder here? Their calls may live on their page: `${CLAUDE_PLUGIN_ROOT}/skills/live/SKILL.md` brings them down, and takes changes back up before you finish. None there either: the start skill.
 
 - `C said`: what buyers keep raising, by calls and deals (`--type objection`, `--since 2026-10-01`).
 - `C find samsara`: the exact words, everywhere (`--side them`, `--any` for several spellings). People say things many ways, and transcripts misspell names: search two or three versions before you say it never came up.

@@ -6,6 +6,21 @@ Ichabod reads the transcripts your recorder already makes and tells you which de
 
 **[What it does, what it doesn't, and what happens to your data](plugin/README.md)**
 
-The plugin itself is in `plugin`. That is all that gets installed.
+## Install
+
+```
+/plugin marketplace add MarkLernReBar/ichabod
+/plugin install ichabod@ichabod
+```
+
+Then say **"set up Ichabod"**, or paste a transcript and say "read this call".
+
+## What is where
+
+| Folder | |
+|---|---|
+| `plugin` | The plugin itself. This is all that gets installed |
+| `plugin/app` | The page. The live page and the one-file page are the same code |
+| `tests` | `python3 -m unittest discover -s tests` |
 
 MIT license. Not affiliated with any of the products named here.

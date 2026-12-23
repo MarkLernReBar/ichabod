@@ -9,7 +9,7 @@ description: >
 
 # Deals
 
-`C` is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder with calls.json>`.
+`C` is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder with calls.json>`. No such folder here? Their calls may live on their page: `${CLAUDE_PLUGIN_ROOT}/skills/live/SKILL.md` brings them down, and takes changes back up before you finish. None there either: the start skill.
 
 - All of them: `C deals`, worst first (`--owner Sam`). One: `C deal hartley`.
 - Change: `C deal hartley stage=Proposal amount=41000 close=2026-03-01 owner="Sam Ortiz" call=commit`. `call` is the rep's own word: commit, likely or maybe. `touched=today` when there was contact that wasn't a call. `status=won` or `lost`.

@@ -9,7 +9,7 @@ description: >
 
 # Calls
 
-`C` below is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder with calls.json>`. No such folder? Use the start skill.
+`C` below is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder with calls.json>`. No such folder here? Their calls may live on their page: `${CLAUDE_PLUGIN_ROOT}/skills/live/SKILL.md` brings them down, and takes changes back up before you finish. None there either: the start skill.
 
 ## Bring it in
 
@@ -18,7 +18,7 @@ Fetch the full transcript, not a summary, and save the recorder's answer as it i
 `C add file.vtt --title "Hartley: pilot review" --at 2026-12-18 --source fathom:8841 --person "Dana Reyes <dana@hartley.com>=them"`
 
 It reads VTT, SRT, plain text and the JSON that recorders return. `--at` is needed when the file has no date: ask or look it up, never guess. Take people from the calendar invite when there is one.
-Leave out internal meetings, interviews and personal calls.
+Leave out internal meetings, interviews and personal calls. A call that was erased is refused, and stays out: don't use `--again` unless the user asks for that call back.
 
 **Check the sides it prints.** Everything rests on who is a buyer and who is one of us. "a guess" means it assumed. Fix with `C who <call> "Speaker 1" "Sam Ortiz" us`.
 A voice you can't place? Work it out from what is said ("Hi Dana, it's Sam"). If still unsure, ask.
@@ -61,4 +61,4 @@ Lead with what changed for the deal and what the user has to do, with the words 
 
 ## Every day
 
-Offer it once the first calls are in: a scheduled task that fetches yesterday's calls, reads them, and reports only what needs the user. It must name the folder and the recorder. Unattended, never change a deal: leave suggestions in the report.
+Offer it once the first calls are in: a scheduled task that fetches yesterday's calls, reads them, and reports only what needs the user. It must name the folder or the page, and the recorder. A scheduled run usually has no folder of its own, so suggest the page. Unattended, never change a deal: leave suggestions in the report.

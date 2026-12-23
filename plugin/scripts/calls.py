@@ -3,6 +3,7 @@
 
 A folder of text files: calls.json (your team, what to look for), calls/ (one transcript each),
 notes/ (what was made of each call, every claim tied to a line of it) and deals.jsonl (deals, change by change).
+The folder can live in the database of a private Claude page instead: see cloud.py.
 Python 3.8+, standard library only. It opens no network connection."""
 import argparse, collections, hashlib, json, os, re, statistics, sys, unicodedata
 from datetime import date, datetime, timedelta, timezone
@@ -10,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import transcripts
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 FIELDS = {
     "pain": "What is wrong today, in their words",
     "impact": "What it costs them, or what fixing it is worth",
@@ -84,7 +85,12 @@ def save(p, x):
 
 def slug(s):
     s = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode().lower()
-    return re.sub(r"[^a-z0-9]+", "-", s).strip("-")[:48] or hashlib.sha1(s.encode()).hexdigest()[:8]
+    return re.sub(r"[^a-z0-9]+", "-", s)[:49].strip("-") or hashlib.sha1(s.encode()).hexdigest()[:8]
+
+
+def mark(s):
+    """A name for something erased, that doesn't say what it was."""
+    return hashlib.sha256(("ichabod " + str(s)).encode()).hexdigest()[:24]
 
 
 def many(n, w):
@@ -120,6 +126,7 @@ class Book:
         self.cur = self.cfg.get("currency", "USD")
         self.calls = self._dir("calls")
         self.notes = self._dir("notes")
+        self.gone = set(load(os.path.join(root, "forgotten.json"), []))
         self.deals, self.past = {}, collections.defaultdict(list)
         p = os.path.join(root, "deals.jsonl")
         if os.path.exists(p):
@@ -521,51 +528,72 @@ def cmd_init(a, _):
     print(f"Started {a.name} in {os.path.abspath(a.dir)}. Next: add transcripts.")
 
 
+def add(b, raw, base="", title=None, at=None, source=None, people=(), again=False):
+    """Files one transcript: (its id, is it new?)."""
+    c = transcripts.parse(raw, title)
+    c["title"] = c["title"] or base or "Call"
+    if at:
+        d = transcripts.when(at) or datetime.combine(day(at), datetime.min.time(), timezone.utc)
+        c["start"] = d.isoformat()
+    if not c["start"]:
+        m = re.search(r"(20\d\d)[-_.]?(\d\d)[-_.]?(\d\d)", base)
+        try:
+            c["start"] = date(*map(int, m.groups())).isoformat() if m else None
+        except ValueError:
+            pass
+    if not c["start"]:
+        raise ValueError("when was this call? Add --at 2026-01-31. Nothing was saved for it")
+    for p in people:
+        m = re.match(r"(.*?)(?:\s*<([^>]+)>)?(?:=(us|them))?$", p)
+        hit = next((q for q in c["people"] if norm(q["name"]) == norm(m[1])), None)
+        if not hit:
+            hit = {"name": m[1], "email": None, "side": None}
+            c["people"].append(hit)
+        hit["email"], hit["side"] = m[2] or hit["email"], m[3] or hit["side"]
+    same = hashlib.sha1(" ".join(norm(x["text"]) for x in c["turns"]).encode()).hexdigest()[:12]
+    old = next((k for k, o in b.calls.items() if o["mark"] == same or (source and o.get("source") == source)), None)
+    if old:
+        return old, False
+    if not again and {mark(same), mark(source)} & b.gone:
+        raise ValueError("this call was erased with forget, so it stays out. If they want it back after all: --again")
+    i = k = f"{ids_day(c)}-{slug(c['title'])}"
+    n = 2
+    while i in b.calls or mark(i) in b.gone:
+        i, n = f"{k}-{n}", n + 1
+    c = dict(id=i, source=source, mark=same, **c)
+    b.fix_sides(c)
+    save(os.path.join(b.root, "calls", i + ".json"), c)
+    b.calls[i] = c
+    return i, True
+
+
+def describe(b, i):
+    c = b.calls[i]
+    m = measure(c)
+    print(f"added {i}: {m['minutes']:g} min{' (estimated, no times in it)' if m['estimated'] else ''}, " + ", ".join(f"{p['name']} ({p.get('side') or 'WHOSE SIDE?'}{', a guess' if p.get('guessed') else ''})" for p in c["people"]))
+    if any(not p.get("side") for p in c["people"]):
+        print(f"  say who is who: who {i} 'Speaker 1' 'Sam Ortiz' us")
+
+
 def cmd_add(a, b):
     done = []
     for f in a.files:
         if f != "-" and not os.path.exists(f):
             raise Oops(f"no such file: {f}")
-        raw = sys.stdin.read() if f == "-" else open(f, encoding="utf-8", errors="replace").read()
+        if f == "-":
+            raw = sys.stdin.read()
+        else:
+            with open(f, encoding="utf-8", errors="replace") as h:
+                raw = h.read()
         try:
-            c = transcripts.parse(raw, a.title)
+            i, new = add(b, raw, "" if f == "-" else os.path.splitext(os.path.basename(f))[0], a.title, a.at, a.source, a.person or [], a.again)
         except ValueError as e:
             raise Oops(f"{f}: {e}")
-        base = "" if f == "-" else os.path.splitext(os.path.basename(f))[0]
-        c["title"] = c["title"] or base or "Call"
-        if a.at:
-            d = transcripts.when(a.at) or datetime.combine(day(a.at), datetime.min.time(), timezone.utc)
-            c["start"] = d.isoformat()
-        if not c["start"]:
-            m = re.search(r"(20\d\d)[-_.]?(\d\d)[-_.]?(\d\d)", base)
-            try:
-                c["start"] = date(*map(int, m.groups())).isoformat() if m else None
-            except ValueError:
-                pass
-        if not c["start"]:
-            raise Oops(f"{f}: when was this call? Add --at 2026-01-31. Nothing was saved for it")
-        for p in a.person or []:
-            m = re.match(r"(.*?)(?:\s*<([^>]+)>)?(?:=(us|them))?$", p)
-            hit = next((q for q in c["people"] if norm(q["name"]) == norm(m[1])), None) or c["people"].append({"name": m[1], "email": None, "side": None}) or c["people"][-1]
-            hit["email"], hit["side"] = m[2] or hit["email"], m[3] or hit["side"]
-        mark = hashlib.sha1(" ".join(norm(x["text"]) for x in c["turns"]).encode()).hexdigest()[:12]
-        same = next((k for k, o in b.calls.items() if o["mark"] == mark or (a.source and o.get("source") == a.source)), None)
-        if same:
-            print(f"already have it: {same}")
+        if not new:
+            print(f"already have it: {i}")
             continue
-        i = k = f"{ids_day(c)}-{slug(c['title'])}"
-        n = 2
-        while i in b.calls:
-            i, n = f"{k}-{n}", n + 1
-        c = dict(id=i, source=a.source, mark=mark, **c)
-        b.fix_sides(c)
-        save(os.path.join(b.root, "calls", i + ".json"), c)
-        b.calls[i] = c
         done.append(i)
-        m = measure(c)
-        print(f"added {i}: {m['minutes']:g} min{' (estimated, no times in it)' if m['estimated'] else ''}, " + ", ".join(f"{p['name']} ({p.get('side') or 'WHOSE SIDE?'}{', a guess' if p.get('guessed') else ''})" for p in c["people"]))
-        if any(not p.get("side") for p in c["people"]):
-            print(f"  say who is who: who {i} 'Speaker 1' 'Sam Ortiz' us")
+        describe(b, i)
     if done:
         print(f"{len(done)} to read: " + ", ".join(done))
 
@@ -672,27 +700,35 @@ def ev(x, b=None):
     return f"\"{x['quote']}\" ({x['who_said']}, {x.get('on') or x['call'][:10]}, line {x['line']} of {x['call']})"
 
 
+def deal_value(k, v):
+    """One field of a deal, checked, whoever sends it: a person here or the live page."""
+    if k not in ("name", "account", "stage", "amount", "currency", "close", "owner", "status", "call", "touched", "link"):
+        raise Oops(f"a deal has no '{k}'. It has name, account, stage, amount, currency, close, owner, status, call, touched and link")
+    v = "" if v is None else str(v)
+    if k == "amount" and v:
+        try:
+            v = float(re.sub(r"[,$€£ ]", "", v))
+        except ValueError:
+            raise Oops(f"'{v}' isn't an amount")
+        if not 0 <= v < 1e13:
+            raise Oops(f"'{v}' isn't an amount")
+        v = int(v) if v.is_integer() else v
+    if k in ("close", "touched") and v:
+        v = str(day(v))
+    if k == "name" and not v:
+        raise Oops("a deal needs a name")
+    if k == "status" and v not in ("open", "won", "lost"):
+        raise Oops("status is open, won or lost")
+    if k == "call" and v not in ("commit", "likely", "maybe", ""):
+        raise Oops("call is what the rep says: commit, likely or maybe")
+    return v if v != "" else None
+
+
 def cmd_deal(a, b):
     ch = {}
     for kv in a.set or []:
         k, _, v = kv.partition("=")
-        if k not in ("name", "account", "stage", "amount", "currency", "close", "owner", "status", "call", "touched", "link"):
-            raise Oops(f"a deal has no '{k}'. It has name, account, stage, amount, currency, close, owner, status, call, touched and link")
-        if k == "amount" and v:
-            try:
-                v = float(re.sub(r"[,$€£ ]", "", v))
-            except ValueError:
-                raise Oops(f"'{v}' isn't an amount")
-            if not 0 <= v < 1e13:
-                raise Oops(f"'{v}' isn't an amount")
-            v = int(v) if v.is_integer() else v
-        if k in ("close", "touched") and v:
-            v = str(day(v))
-        if k == "status" and v not in ("open", "won", "lost"):
-            raise Oops("status is open, won or lost")
-        if k == "call" and v not in ("commit", "likely", "maybe", ""):
-            raise Oops("call is what the rep says: commit, likely or maybe")
-        ch[k] = v if v != "" else None
+        ch[k] = deal_value(k, v)
     try:
         d = b.deal(a.deal)
     except Oops as e:
@@ -729,17 +765,21 @@ def cmd_deal(a, b):
                 print(f"  {'us' if x['who'] == 'us' else 'them'}: {x['what']}" + (f", due {x['due']}" + (" LATE" if x["late"] else "") if x.get("due") else ", no date") + (" (done)" if x.get("done") else ""))
 
 
+def finish_step(b, n, x, on=None):
+    x["done"] = on or str(today())
+    save(os.path.join(b.root, "notes", n["call"] + ".json"), n)
+    d = b.deals.get(n.get("deal"))
+    if d and (d.get("touched") or "") < x["done"]:
+        b.set_deal(d["id"], {"touched": x["done"]})
+
+
 def cmd_done(a, b):
     d = b.deal(a.deal)
-    C = deal_calls(b, d["id"])
-    hit = [(c, n, x) for c, n in C for x in n["next_steps"] if not x.get("done") and norm(a.what) in norm(x["what"])]
+    hit = [(n, x) for _, n in deal_calls(b, d["id"]) for x in n["next_steps"] if not x.get("done") and norm(a.what) in norm(x["what"])]
     if len(hit) != 1:
         raise Oops(("no open step" if not hit else f"{len(hit)} steps") + f" on {d['name']} matching '{a.what}'")
-    c, n, x = hit[0]
-    x["done"] = str(today())
-    save(os.path.join(b.root, "notes", c["id"] + ".json"), n)
-    b.set_deal(d["id"], {"touched": str(today())})
-    print(f"Done: {x['what']}")
+    finish_step(b, *hit[0])
+    print(f"Done: {hit[0][1]['what']}")
 
 
 def cmd_deals(a, b):
@@ -876,11 +916,22 @@ def cmd_forget(a, b):
     c = b.call(a.call)
     if not a.yes:
         raise Oops(f"this erases {c['id']} and its note for good. Add --yes")
-    for d in ("notes", "calls"):
-        p = os.path.join(b.root, d, c["id"] + ".json")
+    b.gone |= {mark(x) for x in (c["id"], c["mark"], c.get("source")) if x}
+    save(os.path.join(b.root, "forgotten.json"), sorted(b.gone))
+    erase(b, c["id"])
+    print(f"Erased {c['id']}. The recording itself is still wherever it was made.")
+    if os.path.exists(os.path.join(b.root, ".cloud.json")):
+        print("It is still on the live page until you send this up: cloud out")
+
+
+def erase(b, i):
+    """The call, its note, and any page made earlier that still shows it."""
+    for p in (os.path.join("notes", i + ".json"), os.path.join("calls", i + ".json"), "calls.html"):
+        p = os.path.join(b.root, p)
         if os.path.exists(p):
             os.remove(p)
-    print(f"Erased {c['id']}. The recording itself is still wherever it was made.")
+    b.calls.pop(i, None)
+    b.notes.pop(i, None)
 
 
 def cmd_config(a, b):
@@ -924,6 +975,11 @@ def cmd_view(a, b):
     print(f"Wrote {out} ({n // 1024} KB). It holds what customers said: share it only with people who may read the calls.")
 
 
+def cmd_cloud(a, b):
+    import cloud
+    cloud.run(sys.modules[__name__], a, b)
+
+
 def main(argv=None):
     P = argparse.ArgumentParser(prog="calls.py", description="Ichabod: what your sales calls say about your deals, your team and your quarter.")
     P.add_argument("--version", action="version", version=VERSION)
@@ -936,7 +992,7 @@ def main(argv=None):
         for x, kw in args:
             s.add_argument(*x.split(), **kw)
     cmd("init", cmd_init, "start a calls folder", ("--name", dict(default="Our calls")), ("--team", dict(action="append", help="'Sam Ortiz <sam@acme.com>', once each")), ("--domain", dict(action="append")), ("--currency", dict(default="USD")))
-    cmd("add", cmd_add, "add transcripts, from any recorder", ("files", dict(nargs="+")), ("--title", {}), ("--at", dict(help="when the call was")), ("--source", dict(help="the recorder's own id, like zoom:123")), ("--person", dict(action="append", help="'Dana Reyes <dana@hartley.com>=them'")))
+    cmd("add", cmd_add, "add transcripts, from any recorder", ("files", dict(nargs="+")), ("--title", {}), ("--at", dict(help="when the call was")), ("--source", dict(help="the recorder's own id, like zoom:123")), ("--again", dict(action="store_true", help="even if it was erased before")), ("--person", dict(action="append", help="'Dana Reyes <dana@hartley.com>=them'")))
     cmd("who", cmd_who, "say who a voice is", ("call", {}), ("name", {}), ("real", dict(nargs="?")), ("side", dict(nargs="?", choices=["us", "them"])))
     cmd("list", cmd_list, "the calls", ("--unread", dict(action="store_true")), ("--limit", dict(type=int, default=40)))
     cmd("read", cmd_read, "a transcript, with line numbers", ("call", {}), ("--from", dict(dest="start", type=int, default=1)), ("--to", dict(dest="end", type=int)))
@@ -953,11 +1009,12 @@ def main(argv=None):
     cmd("config", cmd_config, "show or change the settings", ("key", dict(nargs="?")), ("value", dict(nargs="?", default="-")))
     cmd("check", cmd_check, "check that every quote is real")
     cmd("view", cmd_view, "one page with all of it", ("out", dict(nargs="?")), ("--days", dict(type=int, default=90)))
+    cmd("cloud", cmd_cloud, "keep the live page in step: in <files>, out, sent", ("action", dict(choices=["in", "out", "sent", "status"])), ("files", dict(nargs="*")), ("--slug", {}))
     a = P.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
-        a.f(a, None if a.cmd == "init" else Book(a.dir))
+        a.f(a, None if a.cmd in ("init", "cloud") else Book(a.dir))
     except (Oops, OSError, json.JSONDecodeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

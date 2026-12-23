@@ -8,7 +8,7 @@ description: >
 
 # Follow-up and prep
 
-`C` is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder with calls.json>`. If the call isn't in yet, add and read it first (`${CLAUDE_PLUGIN_ROOT}/skills/calls/SKILL.md`).
+`C` is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder with calls.json>`. If the call isn't in yet, add and read it first (`${CLAUDE_PLUGIN_ROOT}/skills/calls/SKILL.md`). No such folder here? Their calls may live on their page: `${CLAUDE_PLUGIN_ROOT}/skills/live/SKILL.md` brings them down, and takes changes back up before you finish. None there either: the start skill.
 
 **Follow-up.** Short enough to read on a phone. Their problem in their words, what each side agreed to do with dates, one question if something important is still unknown. Nothing that wasn't said, no prices or promises the user didn't make. Leave a draft; the user sends it.
 
