@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import handoff, transcripts
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 FIELDS = {
     "pain": "What is wrong today, in their words",
     "impact": "What it costs them, or what fixing it is worth",
@@ -406,6 +406,9 @@ class Book:
             return part[0]
         if part:
             raise Oops(f"'{name}' could be {' or '.join(d['name'] for d in part[:6])}. Use the exact name of the one it is, or for a new deal a name that tells them apart")
+
+    def key(self, d):
+        return norm(str(d.get("account") or d["name"]))
 
     def side(self, p):
         """Which side somebody is on, and whether that rests on no more than a first name."""
@@ -895,6 +898,12 @@ def others(b, c, n):
 def out(b, x):
     """Was the deal that a CRM's row means erased here? By the name it began with, the one it had last, or its id there."""
     return bool({mark("deal " + slug(x["name"])), mark("named " + slug(x["name"])), mark("link " + str(x.get("link") or ""))} & b.gone)
+
+
+def hush(b, d):
+    """The line that keeps anybody from writing to someone who asked us not to."""
+    L = handoff.quiet(b, d)
+    return f"DO NOT CONTACT: {', '.join(L)}. They asked not to be written to, so draft nothing to them" if L else ""
 
 
 def scrub(b):
@@ -2029,6 +2038,8 @@ def cmd_deal(a, b):
         return
     print(f"{d['name']}" + (f" ({d['account']})" if d.get("account") and d["account"] != d["name"] else ""))
     print("  " + ", ".join(x for x in (None if OPEN(d) else d["status"].upper(), d.get("stage") if OPEN(d) else None, money(d["amount"], d.get("currency") or b.cur) if d.get("amount") is not None else "no amount", f"{'closes' if OPEN(d) else 'on'} {d['close']}" if d.get("close") else "no close date", f"owner {d['owner']}" if d.get("owner") else None, f"the rep calls it {d['call']}" if d.get("call") else None) if x))
+    if hush(b, d):
+        print("  " + hush(b, d))
     no = lacking(b, s) if s["calls"] and OPEN(d) else []
     print(f"  {many(len(s['calls']), 'call')} read, last {s['last'] or 'never'}{', ' + str(s['waiting']) + ' more waiting to be read' if s['waiting'] else ''}. {BUCKETS[bucket(b, s)]}: the buyer has told us {len(s['said'])} of {len(b.fields)} things that matter" + (f", {len(s['against'])} of them against it" if s["against"] else "") + "." + (f" Also: {'; '.join(no)}." if no else ""))
     if new:
@@ -2336,7 +2347,12 @@ def load_deals(b, path, dry=False):
     print(f"{many(new, 'deal')} added, {changed} changed, {same} as they were")
     if whole:
         handoff.ticked(sys.modules[__name__], b, whole)
-    elif new:
+        if not dry and handoff.asked_off(sys.modules[__name__], b, whole):
+            save(os.path.join(b.root, "calls.json"), b.cfg)
+            for d in b.deals.values():
+                if hush(b, d) and OPEN(d):
+                    print(f"{d['name']}: {hush(b, d)}")
+    elif new and not whole:
         lack = [k for k in ("stage", "amount", "close") if not any(H.get(squash(h)) == k or k == "stage" and H.get(squash(h)) == "status" for h in cols)]
         rest = [str(h) for h in cols if squash(h) not in H][:12]
         if lack and rest:
@@ -2847,6 +2863,10 @@ def cmd_forget(a, b):
     if d:
         drop_deals(b.root, b.gone)
         scrub(b)
+        L = b.cfg.get("do_not_contact")
+        if isinstance(L, dict) and b.key(d) in L and not any(x["id"] != d["id"] and b.key(x) == b.key(d) for x in b.deals.values()):
+            del L[b.key(d)]
+            save(os.path.join(b.root, "calls.json"), b.cfg)
     print("Erased " + ", ".join(([f"the deal {d['name']}"] if d else []) + ids) + ". The recording, and any file it came from, are still wherever they were. So are exports, and saved copies of the page: those are out of reach from here.")
     if d and also:
         print(also)

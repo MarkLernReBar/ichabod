@@ -70,6 +70,7 @@ def when(C, c):
 def deal(C, b, d, since=""):
     """One deal of the file, and how many of its changes need a person first."""
     T, P, F, S = talks(C, b, d["id"]), {}, {}, {}
+    off = {C.norm(n) for n in quiet(b, d)}
     L = [(c, n) for c, n in T if C.ids_day(c) >= since]
     if not L and (d.get("status") != "won" or (d.get("close") or "") < since):
         return None, 0
@@ -84,8 +85,8 @@ def deal(C, b, d, since=""):
             for p in c["people"]:
                 if p.get("side") == "them":
                     q = P.setdefault(C.norm(p["name"]), {"name": p["name"]})
-                    q.update({"email": p["email"]} if p.get("email") else {})
-        F.update({x["field"]: (c, x) for x in n["facts"] if x["side"] == "them"})
+                    q.update({"do_not_contact": True} if C.norm(p["name"]) in off else {"email": p["email"]} if p.get("email") else {})
+        F.update({"problem" if x["field"] == "pain" and "problem" not in b.fields else x["field"]: (c, x) for x in n["facts"] if x["side"] == "them"})  # the format's own word for it
     why = lambda text, who, source: {"text": text, "who": who, "source": source}
     because = {"facts." + k: why(x["quote"], x["who_said"], ref(c)) for k, (c, x) in F.items()}
     M = changes(C, b, d, since)
@@ -143,6 +144,28 @@ def read(C, b, x):
             r = {**{k: r.get(k) for k in ("name", "account", "status", "stage", "amount", "currency", "close", "owner") if k not in asked}, "link": link, "given": bool(r.get("link")), "here": hit and hit["id"], "because": why}
         R.append(r)
     return R
+
+
+def quiet(b, d):
+    """The people on this deal who asked not to be written to, as the CRM last said."""
+    L = b.cfg.get("do_not_contact")
+    return [n for n in (L.get(b.key(d)) or [] if isinstance(L, dict) else []) if isinstance(n, str)]
+
+
+def asked_off(C, b, x):
+    """Keeps who asked not to be contacted, by customer, and forgets it only when the CRM names them without it. True if that changed."""
+    L, K = {k: list(v) for k, v in (b.cfg.get("do_not_contact") or {}).items()}, {b.key(d) for d in b.deals.values()}
+    for r in x["deals"]:
+        for p in r["people"] if isinstance(r, dict) and isinstance(r.get("people"), list) else []:
+            if isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"].strip() and r.get("name") and b.key(r) in K:
+                k, n = b.key(r), " ".join(p["name"].split())[:80]
+                have = [q for q in L.get(k, []) if C.norm(q) != C.norm(n)]
+                L[k] = have + [n] * (p.get("do_not_contact") is True)
+    L = {k: v for k, v in L.items() if v}
+    new = L != (b.cfg.get("do_not_contact") or {})
+    if new:
+        b.cfg["do_not_contact"] = L
+    return new
 
 
 def ticked(C, b, x):

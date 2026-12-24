@@ -170,6 +170,36 @@ class Writes(Hand):
         self.assertEqual((a["status"], a["close"], a["owner"], a.get("amount"), len(a["log"]), a["facts"]), ("won", "2026-12-22", "Sam Ortiz", None, 1, {"money": "41,000 approved"}))
         self.assertEqual(b, {"id": "quiet-one", "link": "horseman:deal_2", "name": "Quiet one", "status": "won", "close": "2026-12-20"})
 
+    def test_somebody_who_asked_not_to_be_written_to(self):
+        self.start()
+        who = lambda **k: dict(CRM, people=[{"name": "Dana Reyes", **k}, {"name": "Lou Finch"}])
+        self.assertIn("Fleet rollout: DO NOT CONTACT: Dana Reyes", self.load(who(do_not_contact=True)))
+        self.add()
+        self.assertIn("DO NOT CONTACT: Dana Reyes. They asked", self.ok("deal", "Fleet"))
+        self.assertEqual(self.out()[0]["people"], [{"name": "Dana Reyes", "do_not_contact": True}])  # and no address
+        self.load(CRM)  # nobody named: it stands
+        self.assertIn("DO NOT CONTACT", self.ok("deal", "Fleet"))
+        self.load(who(email="dana@hartley.example"))
+        self.assertNotIn("DO NOT CONTACT", self.ok("deal", "Fleet"))
+        self.load(who(do_not_contact=True))
+        self.ok("forget", "Fleet", "--deal", "--yes")
+        self.assertNotIn("Dana", read(os.path.join(self.d, "calls.json")))
+        self.run_("deals", "--load", os.path.join(self.tmp, "in.json"))  # erased, so nothing of it comes back
+        self.assertNotIn("Dana", read(os.path.join(self.d, "calls.json")))
+
+    def test_a_dry_run_writes_nothing(self):
+        self.begin()
+        step = self.out()[0]["tasks"][0]["id"]
+        files = lambda: [read(os.path.join(r, f)) for r, _, F in sorted(os.walk(self.d)) for f in sorted(F) if f.endswith((".json", ".jsonl"))]
+        was, p = files(), self.file("dry.json", {"format": "handoff/1", "from": "horseman", "deals": [dict(CRM, amount=1, people=[{"name": "Dana Reyes", "do_not_contact": True}], tasks=[{"id": step, "title": "x", "done": "2026-12-22"}])]})
+        self.assertIn("Nothing was saved", self.ok("deals", "--load", p, "--dry-run"))
+        self.assertEqual(files(), was)
+
+    def test_the_formats_own_word_for_what_is_wrong(self):
+        self.begin(facts=[{"field": "pain", "value": "Slow", "quote": "not before"}], talk=TALK)
+        d = self.out()[0]
+        self.assertEqual((d["facts"], d["because"]["facts.problem"]["text"]), ({"problem": "Slow"}, "not before"))
+
     def test_only_a_day(self):
         self.begin()
         self.one("Later", at="2026-12-22", note=dict(deal="Fleet rollout", kind="other", summary="x"), talk=[("Sam Ortiz", 1, "Hello there"), ("Dana Reyes", 3, "Hello to you")])
