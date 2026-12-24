@@ -202,8 +202,9 @@ def pull(C, root, files, slug):
     C.drop_deals(root, gone)
     b = C.Book(root)
     for i, n in b.notes.items():  # a call read elsewhere for a deal erased here
-        if n.get("deal") and C.mark("deal " + n["deal"]) in b.gone and C.mark(i) not in b.gone:
-            n["deal"] = None
+        gone = [d for d in C.deals_of(n) if C.mark("deal " + d) in b.gone]
+        if gone and C.mark(i) not in b.gone:
+            C.leave(n, gone)
             C.save(place(root, "notes", i), n)
     for i in [i for i in b.calls if C.mark(i) in b.gone]:
         C.erase(b, i)

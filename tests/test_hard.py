@@ -1,7 +1,8 @@
 """What goes wrong in real life: odd files, half-written folders, two sessions at once."""
 import csv, io, json, os, re, subprocess, sys, time, unittest, zipfile
 import shapes
-from test_calls import NOTE, ROOT, TALK, Base, C, Cloud, cloud, read, transcripts, vtt
+from test_calls import NOTE, ROOT, TALK, Base, C, FakeDb, read, transcripts, vtt
+from test_calls import Cloud as OnThePage
 
 
 def docx(text, names=("word/document.xml",)):
@@ -225,6 +226,114 @@ class Folder(Base):
             self.assertTrue(json.loads(self.ok("export", w)))
         self.ok("deal", "Brava", "name==HYPERLINK(1)")
         self.assertIn("'=HYPERLINK(1)", self.ok("export", "deals", "--csv"))
+
+    TWO = [("Sam Ortiz", 1, "Let's take the fleet rollout first, then the fuel cards."), ("Dana Reyes", 6, "On the rollout, Priya has signed it off. We'll sign on Monday."),
+           ("Sam Ortiz", 14, "And the fuel cards?"), ("Dana Reyes", 18, "Those are too expensive. Send me a smaller quote by Wednesday."), ("Sam Ortiz", 25, "I'll send it on Wednesday.")]
+
+    def two(self):
+        """An old price worry on the rollout, then a call that settles it and raises one on the cards."""
+        self.start()
+        self.one(facts=[], topics=[{"type": "price", "about": "price too high", "quote": "last time this took us four months", "handled": False}])
+        self.assertIn("Left unanswered: price too high", self.ok("deal", "Hartley fleet"))
+        i = self.one("Two things", at="2026-12-22", talk=self.TWO, note=None)
+        n = {"deal": ["Hartley fleet", "Hartley cards"], "account": "Hartley", "kind": "negotiation", "summary": "Rollout agreed. Cards too dear.",
+             "facts": [{"field": "approver", "value": "Priya, signed off", "quote": "Priya has signed it off", "deal": "Hartley fleet"}],
+             "topics": [{"type": "price", "about": "price too high", "quote": "Those are too expensive", "handled": False, "deal": ["Hartley cards"]}],
+             "next_steps": [{"who": "them", "what": "Sign", "due": "2026-12-28", "quote": "We'll sign on Monday", "deal": "Hartley fleet"}, {"who": "us", "what": "Send a smaller quote", "due": "2026-12-23", "quote": "I'll send it on Wednesday", "deal": "Hartley cards"}],
+             "suggest": [{"set": "stage", "to": "Signing", "quote": "We'll sign on Monday", "deal": "Hartley fleet"}]}
+        return i, n
+
+    def test_a_call_about_two_deals(self):
+        i, n = self.two()
+        o = self.ok("note", i, "-", stdin=json.dumps(n))
+        self.assertIn("New deal: Hartley cards", o)
+        a, b = self.ok("deal", "Hartley fleet"), self.ok("deal", "Hartley cards")
+        self.assertNotIn("price too high", a)
+        self.assertIn("Priya, signed off", a)
+        self.assertIn("them: Sign", a)
+        self.assertNotIn("smaller quote", a)
+        self.assertIn("Left unanswered: price too high", b)
+        self.assertNotIn("Priya", b)
+        self.assertIn("us: Send a smaller quote", b)
+        self.assertNotIn("Sign,", b)
+        self.assertIn("price: price too high. 2 calls, 2 deals", self.ok("said"))
+        R = json.loads(self.ok("export", "steps"))
+        self.assertEqual({(r["what"], r["deal"]) for r in R if r["call"] == i}, {("Sign", "Hartley fleet"), ("Send a smaller quote", "Hartley cards")})
+        self.assertIn("Hartley fleet; Hartley cards", self.ok("export", "calls"))
+        self.assertIn("Hartley fleet, Hartley cards", self.ok("list"))
+        self.ok("done", "Hartley cards", "smaller", "--on", "2026-12-22")
+        m = json.loads(read(os.path.join(self.d, "notes", i + ".json")))
+        self.assertEqual((len(m["next_steps"]), len(m["facts"]), len(m["topics"])), (2, 1, 1))  # ticking one off loses nothing of the other deal's
+        self.ok("note", i, "-", stdin=json.dumps(n))
+        self.assertIn("(done)", self.ok("deal", "Hartley cards"))
+        self.ok("view")
+        d = json.loads(re.search(r"window\.CALLS=(.*)</script>", read(os.path.join(self.d, "calls.html")))[1])
+        self.assertEqual(d["calls"][i]["deal"], "Hartley fleet, Hartley cards")
+        self.assertIn("Every quote", self.ok("check"))
+
+    def test_two_deals_have_to_be_told_apart(self):
+        i, n = self.two()
+        bare = json.loads(json.dumps(n))
+        for x in bare["topics"]:
+            del x["deal"]
+        self.assertIn("topics 1: which deal is it about?", self.no("note", i, "-", stdin=json.dumps(bare)))
+        bare["topics"][0]["deal"] = "Brava"
+        self.assertIn("topics 1: deal has to be one of", self.no("note", i, "-", stdin=json.dumps(bare)))
+        self.assertNotIn("cards", self.ok("deals"))  # nothing was made on the way to a refusal
+        for bad in (7, [""], [["a"]]):
+            self.no("note", i, "-", stdin=json.dumps(dict(n, deal=bad)))
+        self.assertIn("isn't the deal of this note", self.no("note", i, "-", stdin=json.dumps(dict(n, deal="Hartley fleet"))))
+
+    def test_a_deal_it_may_have_missed(self):
+        self.start()
+        self.ok("deal", "Hartley cards", "account=Hartley")
+        self.ok("deal", "Brava", "amount=1")
+        i = self.one("Two things", talk=self.TWO + [("Dana Reyes", 30, "Brava told us about you.")], note=None)
+        o = self.ok("note", i, "-", stdin=json.dumps({"deal": "Hartley fleet", "account": "Hartley", "kind": "demo", "summary": "x"}))
+        self.assertIn("Was it about these too?", o)
+        self.assertIn("Brava", o)
+        self.assertIn("Hartley cards", o)
+        self.assertIn(f"hint: {i}", self.ok("check"))
+
+    def test_erasing_one_of_two_deals(self):
+        i, n = self.two()
+        self.ok("note", i, "-", stdin=json.dumps(n))
+        self.assertIn("also about Hartley fleet, which would lose them", self.no("forget", "Hartley cards", "--deal"))
+        o = self.ok("forget", i, "--yes")
+        self.assertIn("The deal Hartley fleet is still here", o)
+        self.assertIn("The deal Hartley cards is still here", o)
+
+    def test_won_and_lost_on_one_call(self):
+        i, n = self.two()
+        self.ok("note", i, "-", stdin=json.dumps(n))
+        self.ok("deal", "Hartley fleet", "status=won")
+        self.ok("deal", "Hartley cards", "status=lost")
+        o = self.ok("coach", "--result")
+        self.assertIn("won: 2 calls on 1 deal; lost: 1 call on 1 deal", o)
+        self.assertIn("won 1 of 1 deals, lost 0 of 1 deals", o)
+
+    up, down = OnThePage.up, OnThePage.down
+
+    def test_two_deals_on_the_live_page(self):
+        i, n = self.two()
+        home, other, db = self.d, os.path.join(self.tmp, "other"), FakeDb()
+        self.ok("deal", "Hartley cards", "amount=9")
+        self.up(db)
+        self.down(db, other)
+        self.ok("note", i, "-", stdin=json.dumps(n))
+        want = self.ok("deal", "Hartley fleet") + self.ok("deal", "Hartley cards")
+        self.up(db)
+        self.d = home  # here one of the two is erased before the other session's note arrives
+        self.ok("forget", "Hartley cards", "--deal", "--yes")
+        third = os.path.join(self.tmp, "third")
+        self.down(db, third)
+        self.assertEqual(self.ok("deal", "Hartley fleet") + self.ok("deal", "Hartley cards"), want)
+        self.down(db, home)
+        m = read(os.path.join(home, "notes", i + ".json"))
+        self.assertNotIn("too expensive", m)
+        self.assertNotIn("also", json.loads(m))
+        self.assertIn("Priya, signed off", self.ok("deal", "Hartley fleet"))
+        self.assertIn("Every quote", self.ok("check"))
 
     def test_won_against_lost(self):
         self.start()

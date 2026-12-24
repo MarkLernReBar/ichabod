@@ -7,6 +7,7 @@ Ichabod reads the transcripts your recorder already makes and tells you which de
 - **The recorder you have.** Zoom, Fathom, Granola, Fireflies, Otter, tl;dv, Teams, Google Meet, Gong, Claude's own meeting notes, or pasted text. Captions, Word, CSV, JSON or plain text.
 - **Every claim has a receipt.** Each fact, worry and next step carries the exact words, and a script checks that they were really said, by whom, and that no "not" was left out. If they weren't said, it isn't saved.
 - **The buyer said it, or you did.** It keeps the two apart. A forecast built on what your own reps said is a hope.
+- **One call, several deals.** When a call covers more than one, each deal gets its own facts, worries and next steps from it.
 - **Works beside your CRM.** Deals come in from any CRM as JSON or CSV, and what buyers said goes back out the same way, matched by the CRM's own id.
 - **Coaching from your own calls**, against your earlier ones, not an industry average.
 

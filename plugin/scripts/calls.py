@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import transcripts
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 FIELDS = {
     "pain": "What is wrong today, in their words",
     "impact": "What it costs them, or what fixing it is worth",
@@ -529,16 +529,74 @@ def check_note(b, c, n):
             except Oops as e:
                 bad.append(f"suggest {i}: {e}")
         tie(x, f"suggest {i}")
+    name = n["deal"] if isinstance(n.get("deal"), list) else [n["deal"]] if n.get("deal") else []
+    if not all(isinstance(q, str) and q.strip() for q in name):
+        bad.append("deal: one deal's name, or a list of names")
+        name = []
+    n["deal"] = name = list(dict.fromkeys(name))
+    for part in SHARED:
+        for i, x in enumerate(n[part], 1):
+            q = x.get("deal")
+            q = q if isinstance(q, list) else [q] if q else []
+            if len(name) < 2:
+                if q and q != name:
+                    bad.append(f"{part} {i}: {q} isn't the deal of this note. For a call about several deals, list them all in the note's deal")
+                x.pop("deal", None)
+            elif not q:
+                bad.append(f"{part} {i}: which deal is it about? Add \"deal\": one of {json.dumps(name, ensure_ascii=False)}, or a list if it is true of more than one")
+            elif any(y not in name for y in q):
+                bad.append(f"{part} {i}: deal has to be one of {json.dumps(name, ensure_ascii=False)}")
+            else:
+                x["deal"] = q
     if bad:
         raise Oops(f"not saved, {len(bad)} to fix:\n  " + "\n  ".join(bad))
     return n
+
+
+SHARED = ("facts", "topics", "next_steps", "suggest")  # what belongs to a deal. Scores and moments belong to the call
+
+
+def deals_of(n):
+    """Every deal a call was about. The first is in `deal`, any more in `also`."""
+    return [i for i in [n.get("deal"), *(n.get("also") or [])] if i]
+
+
+def about(n, i):
+    """A note as one of its deals sees it. To read, never to save."""
+    if not n.get("also"):
+        return n
+    return {**n, "deal": i, **{p: [x for x in n[p] if i in x.get("deal", [i])] for p in SHARED}}
+
+
+def named(b, c, n):
+    """Other open deals this call names out loud. A hint that it was about more than the deal it is filed under."""
+    text = " " + " ".join(norm(x["text"]) for x in c["turns"]) + " "
+    mine = deals_of(n)
+    own = {norm(b.deals[i].get(k) or "") for i in mine if i in b.deals for k in ("name", "account")}
+    return [d for d in b.deals.values() if OPEN(d) and d["id"] not in mine and any(len(k) > 3 and k not in own and f" {k} " in text for k in (norm(d["name"]), norm(d.get("account") or "")))]
+
+
+def leave(n, gone):
+    """Take erased deals out of a note, with what was only about them."""
+    keep = [i for i in deals_of(n) if i not in gone]
+    for p in SHARED:
+        n[p] = [x for x in n[p] if "deal" not in x or set(x["deal"]) - set(gone)]
+        for x in n[p]:
+            if "deal" in x:
+                x["deal"] = [i for i in x["deal"] if i not in gone]
+                if len(keep) < 2:
+                    del x["deal"]
+    n["deal"] = keep[0] if keep else None
+    n.pop("also", None)
+    if keep[1:]:
+        n["also"] = keep[1:]
 
 
 OPEN = lambda d: d.get("status", "open") == "open"
 
 
 def deal_calls(b, i):
-    r = [(b.calls[k], n) for k, n in b.notes.items() if n.get("deal") == i and k in b.calls]
+    r = [(b.calls[k], about(n, i)) for k, n in b.notes.items() if i in deals_of(n) and k in b.calls]
     return sorted(r, key=lambda x: x[0].get("start") or "")
 
 
@@ -857,7 +915,7 @@ def cmd_list(a, b):
         L = [c for c in L if c["id"] not in b.notes]
     for c in L[:a.limit]:
         m, n = measure(c), b.notes.get(c["id"])
-        print(f"{c['id']}  {m['minutes']:g} min  {m['owner'] or '?'}" + (f"  {n['kind']}" + (f", {b.deals[n['deal']]['name']}" if n.get("deal") in b.deals else "") if n else "  NOT READ YET"))
+        print(f"{c['id']}  {m['minutes']:g} min  {m['owner'] or '?'}" + (f"  {n['kind']}" + "".join(f", {b.deals[i]['name']}" for i in deals_of(n) if i in b.deals) if n else "  NOT READ YET"))
     print(f"{len(L)} call{'s' * (len(L) != 1)}" + (f", showing {a.limit}" if len(L) > a.limit else ""))
 
 
@@ -889,21 +947,42 @@ def cmd_note(a, b):
     except ValueError as e:
         raise Oops(f"that isn't JSON: {e}")
     n = check_note(b, c, n)
-    n["call"], name = c["id"], n.get("deal")
+    n["call"] = c["id"]
     said = ""
-    if name:
+    ids = {}
+    for name in n["deal"]:
         try:
-            d = b.deal(name)
+            ids[name] = b.deal(name)["id"]
         except Oops as e:
-            if "matches" in str(e) and "no deal" not in str(e):
+            if "no deal" not in str(e):
                 raise
-            d = b.new_deal(name, account=n.get("account") or name, owner=measure(c)["owner"])
-            said = f" New deal: {name}. It has no amount or close date yet."
-        n["deal"] = d["id"]
+            ids[name] = None
+    for name in ids:  # only now that every name is clear
+        if not ids[name]:
+            ids[name] = b.new_deal(name, account=n.get("account") or name, owner=measure(c)["owner"])["id"]
+            said += f" New deal: {name}. It has no amount or close date yet."
+    every = list(dict.fromkeys(ids.values()))
+    for part in SHARED:
+        for x in n[part]:
+            if len(every) > 1:
+                x["deal"] = list(dict.fromkeys(ids[q] for q in x["deal"]))
+            else:
+                x.pop("deal", None)
+    n["deal"] = every[0] if every else None
+    if every[1:]:
+        n["also"] = every[1:]
+    kept = {(x["who"], x["line"]): x["done"] for x in (b.notes.get(c["id"]) or {}).get("next_steps", []) if x.get("done")}
+    for x in n["next_steps"]:  # a step ticked off stays ticked off when the call is read again
+        if (x["who"], x["line"]) in kept:
+            x["done"] = kept[x["who"], x["line"]]
     save(os.path.join(b.root, "notes", c["id"] + ".json"), n)
     b.notes[c["id"]] = n
     k = sum(bool(x.get("quote")) for p in ("facts", "topics", "next_steps", "scores", "moments", "suggest") for x in n[p])
     print(f"Saved. {many(k, 'quote')} checked against the transcript.{said}")
+    also = named(b, c, n) if every else []
+    also += [d for d in b.deals.values() if OPEN(d) and d["id"] not in every and d not in also and any(d.get("account") and norm(d["account"]) == norm(b.deals[i].get("account") or "") for i in every)]
+    if also:
+        print("Was it about these too? They are named in it, or are the same customer's: " + ", ".join(d["name"] for d in also[:6]) + '. If so, write the note again with "deal" as a list')
     ours = [x["field"] for x in n["facts"] if x["side"] != "them"]
     if ours:
         print("Only we said this, the buyer didn't: " + ", ".join(ours))
@@ -987,14 +1066,14 @@ def cmd_deal(a, b):
 def finish_step(b, n, x, on=None):
     x["done"] = on or str(today())
     save(os.path.join(b.root, "notes", n["call"] + ".json"), n)
-    d = b.deals.get(n.get("deal"))
-    if d and (d.get("touched") or "") < x["done"]:
-        b.set_deal(d["id"], {"touched": x["done"]})
+    for i in x.get("deal") or deals_of(n):
+        if i in b.deals and (b.deals[i].get("touched") or "") < x["done"]:
+            b.set_deal(i, {"touched": x["done"]})
 
 
 def cmd_done(a, b):
     d = b.deal(a.deal)
-    hit = [(n, x) for _, n in deal_calls(b, d["id"]) for x in n["next_steps"] if not x.get("done") and norm(a.what) in norm(x["what"])]
+    hit = [(b.notes[n["call"]], x) for _, n in deal_calls(b, d["id"]) for x in n["next_steps"] if not x.get("done") and norm(a.what) in norm(x["what"])]
     if len(hit) != 1:
         raise Oops(("no open step" if not hit else f"{len(hit)} steps") + f" on {d['name']} matching '{a.what}'")
     finish_step(b, *hit[0], on=str(day(a.on)) if a.on else None)
@@ -1077,7 +1156,7 @@ def load_deals(b, path):
 def cmd_export(a, b):
     """Rows for another system: a CRM, a spreadsheet, a database."""
     R = []
-    of = lambda n: (b.deals.get(n.get("deal")) or {})
+    on = lambda n: [b.deals[i] for i in deals_of(n) if i in b.deals]
     if a.what == "deals":
         for d in b.deals.values():
             s = state(b, d)
@@ -1085,12 +1164,13 @@ def cmd_export(a, b):
     elif a.what == "calls":
         for i, c in b.calls.items():
             m, n = measure(c), b.notes.get(i) or {}
-            R.append({"id": i, "source": c.get("source"), "title": c["title"], "date": ids_day(c), "minutes": m["minutes"], "owner": m["owner"], "talk": m["talk"], "deal": of(n).get("name"), "deal_link": of(n).get("link"), "kind": n.get("kind"), "summary": n.get("summary"), "people": "; ".join(p["name"] for p in c["people"] if p.get("side") == "them")})
+            R.append({"id": i, "source": c.get("source"), "title": c["title"], "date": ids_day(c), "minutes": m["minutes"], "owner": m["owner"], "talk": m["talk"], "deal": "; ".join(d["name"] for d in on(n)) or None, "deal_link": "; ".join(d["link"] for d in on(n) if d.get("link")) or None, "kind": n.get("kind"), "summary": n.get("summary"), "people": "; ".join(p["name"] for p in c["people"] if p.get("side") == "them")})
     else:
         part = {"facts": "facts", "topics": "topics", "steps": "next_steps", "scores": "scores"}[a.what]
         for i, n in b.notes.items():
             for x in n[part] if i in b.calls else []:
-                R.append({"call": i, "date": ids_day(b.calls[i]), "deal": of(n).get("name"), "deal_link": of(n).get("link"), **{k: v for k, v in x.items() if k not in ("t",)}})
+                for d in [d for d in on(n) if d["id"] in x.get("deal", [d["id"]])] or [{}]:  # a row for each deal it is about
+                    R.append({"call": i, "date": ids_day(b.calls[i]), "deal": d.get("name"), "deal_link": d.get("link"), **{k: v for k, v in x.items() if k not in ("t", "deal")}})
     if a.csv:
         keys = list(dict.fromkeys(k for x in R for k in x))
         safe = lambda v: "'" + v if isinstance(v, str) and v[:1] in tuple("=+-@\t") and not re.fullmatch(r"-?\d+(\.\d+)?", v) else v  # a cell must not become a formula
@@ -1145,12 +1225,15 @@ def cmd_forecast(a, b):
 
 def by_result(b):
     """Calls on deals that were won, against calls on deals that were lost."""
-    G = {"won": [], "lost": []}
+    G, V = {"won": [], "lost": []}, {"won": [], "lost": []}
     for i, n in b.notes.items():
-        r = b.deals.get(n.get("deal"), {}).get("status")
-        if r in G and i in b.calls and n["kind"] != "internal":
-            G[r].append((measure(b.calls[i]), n))
-    D = {r: len({n["deal"] for _, n in L}) for r, L in G.items()}
+        if i in b.calls and n["kind"] != "internal":
+            for r in G:
+                ids = [d for d in deals_of(n) if b.deals.get(d, {}).get("status") == r]
+                if ids:  # one call, however many deals it was about
+                    G[r].append((measure(b.calls[i]), n))
+                    V[r] += [about(n, d) for d in ids]
+    D = {r: len({n["deal"] for n in L}) for r, L in V.items()}
     print("; ".join(f"{r}: {many(len(L), 'call')} on {many(D[r], 'deal')}" for r, L in G.items()))
     if not all(G.values()):
         print("Nothing to compare yet: it takes calls on deals that were won and on deals that were lost.")
@@ -1167,7 +1250,7 @@ def by_result(b):
         if all(v.values()):
             print(f"  {h}: " + ", ".join(f"{r} {mean(x):.0%} ({many(len(x), 'call')})" for r, x in v.items()))
     for f, h in b.fields.items():
-        v = {r: len({n["deal"] for _, n in L if any(x["field"] == f and x["side"] == "them" for x in n["facts"])}) for r, L in G.items()}
+        v = {r: len({n["deal"] for n in L if any(x["field"] == f and x["side"] == "them" for x in n["facts"])}) for r, L in V.items()}
         if any(v.values()):
             print(f"  The buyer told us: {h.lower()}: " + ", ".join(f"{r} {x} of {D[r]} deals" for r, x in v.items()))
 
@@ -1243,7 +1326,7 @@ def cmd_said(a, b):
                 if x["side"] == "them" and (not a.type or x["type"] == a.type):
                     G[x["type"], norm(x["about"])].append((i, n, x))
     for (t, _), L in sorted(G.items(), key=lambda g: (-len({x[0] for x in g[1]}), g[0]))[:a.limit]:
-        D = {n["deal"] for _, n, _ in L if n.get("deal") in b.deals}
+        D = {d for _, n, x in L for d in x.get("deal") or deals_of(n) if d in b.deals}
         left = sum(x.get("handled") is False for _, _, x in L)
         print(f"{t}: {L[0][2]['about']}. {many(len({x[0] for x in L}), 'call')}, {many(len(D), 'deal')}" + (f" worth {total(b, [b.deals[d] for d in D])}" if D else "") + (f", left unanswered {many(left, 'time')}" if left else ""))
         for i, _, x in L[:3]:
@@ -1273,14 +1356,15 @@ def cmd_forget(a, b):
     if a.deal:
         d = b.deal(a.call)
         ids = [c["id"] for c, _ in deal_calls(b, d["id"])]
+        both = sorted({b.deals[o]["name"] for i in ids for o in deals_of(b.notes[i]) if o != d["id"] and o in b.deals})
         if not a.yes:
-            raise Oops(f"this erases the deal {d['name']} and {many(len(ids), 'call')} for good{': ' * bool(ids)}{', '.join(ids)}. Add --yes")
+            raise Oops((f"some of its calls were also about {', '.join(both)}, which would lose them. " if both else "") + f"this erases the deal {d['name']} and {many(len(ids), 'call')} for good{': ' * bool(ids)}{', '.join(ids)}. Add --yes")
     else:
         d, ids = None, [b.call(a.call)["id"]]
         if not a.yes:
             raise Oops(f"this erases {ids[0]} and its note for good. Add --yes")
-    left = None if d else b.deals.get((b.notes.get(ids[0]) or {}).get("deal"))
-    near = [c["id"] for c, _ in deal_calls(b, left["id"]) if c["id"] != ids[0]] if left else []
+    left = [] if d else [b.deals[i] for i in deals_of(b.notes.get(ids[0]) or {}) if i in b.deals]
+    near = sorted({c["id"] for x in left for c, _ in deal_calls(b, x["id"])} - set(ids))
     for i in ids:
         c = b.calls[i]
         b.gone |= {mark(x) for x in (i, c["mark"], c.get("source")) if x}
@@ -1294,8 +1378,8 @@ def cmd_forget(a, b):
     print("Erased " + ", ".join(([f"the deal {d['name']}"] if d else []) + ids) + ". The recording, and any file it came from, are still wherever they were.")
     if near:
         print("Notes on other calls may repeat what this one told you. Check each, and write it again if so: " + ", ".join(near))
-    if left:
-        print(f"The deal {left['name']} is still here. To erase it and all its calls as well: forget '{left['name']}' --deal --yes")
+    for x in left:
+        print(f"The deal {x['name']} is still here. To erase it and all its calls as well: forget '{x['name']}' --deal --yes")
     if os.path.exists(os.path.join(b.root, ".cloud.json")):
         print("It is still on the live page until you send this up: cloud out")
 
@@ -1373,8 +1457,12 @@ def cmd_check(a, b):
             for x in n[part]:
                 if x.get("quote") and not locate(b.calls[i], x["quote"]):
                     print(f"{i}: not in the transcript: \"{x['quote']}\""); bad += 1
-        if n.get("deal") and n["deal"] not in b.deals:
-            print(f"{i}: its deal is missing: {n['deal']}"); bad += 1
+        for d in deals_of(n):
+            if d not in b.deals:
+                print(f"{i}: its deal is missing: {d}"); bad += 1
+        also = named(b, b.calls[i], n) if deals_of(n) else []
+        if also:
+            print(f"hint: {i} is filed under {', '.join(b.deals[d]['name'] for d in deals_of(n) if d in b.deals)} and also names {', '.join(d['name'] for d in also[:6])}. If it was about both, write its note again with both")
     bad += len(b.bad)
     un = [c["id"] for c in b.calls.values() if any(not p.get("side") for p in c["people"])]
     if un:

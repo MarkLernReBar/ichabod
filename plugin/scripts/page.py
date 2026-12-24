@@ -30,7 +30,7 @@ def gather(C, b, days, words=True):
         if C.ids_day(c) >= since or i in used:
             n = b.notes.get(i) or {}
             S = C.sides(c)
-            calls[i] = {"title": c["title"], "on": C.ids_day(c), "m": C.measure(c), "people": c["people"], "note": n, "deal": b.deals.get(n.get("deal"), {}).get("name")}
+            calls[i] = {"title": c["title"], "on": C.ids_day(c), "m": C.measure(c), "people": c["people"], "note": n, "deal": ", ".join(b.deals[d]["name"] for d in C.deals_of(n) if d in b.deals) or None}
             if words:
                 T = [[C.clock(x["t"]), x["who"], S.get(x["who"]), x["text"], k] for k, x in enumerate(c["turns"], 1)]
                 size = sum(len(x[3]) + 40 for x in T)
