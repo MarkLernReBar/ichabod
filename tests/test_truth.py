@@ -92,7 +92,7 @@ class Truth(Base):
 
     # B: promises
     def test_a_late_promise_outlives_the_next_call(self):
-        """The reference was due on the 4th. Reading the call of the 17th, where nobody mentioned it, made the forecast better."""
+        """It stays in sight, in the forecast too, until somebody ticks it. They have talked since and it may be kept, so it lowers nothing."""
         self.good()
         self.now("2026-12-30")
         self.assertIn("!! We owe: Send the contract (due 2026-12-28)", self.deal())
@@ -100,9 +100,9 @@ class Truth(Base):
         d = self.deal()
         self.assertIn("!! We owe: Send the contract (due 2026-12-28)", d)
         self.assertIn("done 'Hartley fleet' '<what>' --on <day>", d)
-        self.assertNotIn("Backed by the buyer", self.forecast())
+        self.assertRegex(self.forecast(), "Backed by the buyer.*\n.*We owe: Send the contract")
         self.ok("done", "Hartley", "contract", "--on", "2026-12-28")
-        self.assertNotIn("We owe", self.deal())
+        self.assertNotIn("We owe", self.deal() + self.forecast())
         self.assertIn("Backed by the buyer", self.forecast())
 
     def test_a_meeting_that_was_held_is_not_owed(self):

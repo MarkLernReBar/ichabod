@@ -13,7 +13,7 @@ description: >
 
 `C forecast`, or `--by 2026-01-31`. Bring amounts, close dates and the reps' own calls from the CRM first if it is connected.
 
-- **Backed by the buyer**: they told us who signs, when they need it and that there is money, and none of what they said stands against it; a coming step has a date in their own words, not only our promise; nothing serious is wrong, like a late promise of ours or a buyer's date after the close date. Their words are printed under each: **read them**. If they don't say what the line claims, say so, take the deal out of the number, and write that call's note again.
+- **Backed by the buyer**: they told us who signs, when they need it and that there is money, and none of what they said stands against it; a coming step has a date in their own words, not only our promise; nothing serious is wrong, like a promise of ours that is late since the last call, or a buyer's date after the close date. A late promise from an earlier call is shown beside the deal and lowers nothing: ask whether it was kept. Their words are printed under each: **read them**. If they don't say what the line claims, say so, take the deal out of the number, and write that call's note again.
 - **Partly backed**: they have told us at least half of what matters, or who signs, when and the money.
 - **Taken on trust**: the rest. It may well close. Nobody on the buying side has said why it would.
 

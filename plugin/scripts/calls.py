@@ -974,15 +974,27 @@ WHEN = r"(?:(?:on|at|this|next|the|in|for|early|late|same|time|week|month|mornin
 DOING = re.compile(r"(?:we |i |ill |well |will |to )*(?:send|share|write|e ?mail|forward|give|bring|get(?! together| back together| on\b)|prepare|draft|record|add|fix|make|finish|complete|answer|find|explain|update|tell|let|remind|chase|pass|cancel|confirm|check(?! ?in)|build|create|provide|deliver|order(?! form)|sign(?! ?off)|reply|respond|upload|post|copy|attach|put|pay|refund|quote|price|install|configure|test|investigate|research|ask|request|ping|text|message|introduce|look into|work out|figure out|include|remove|change|return|submit|issue|hold)\b")
 
 
+THINGS = re.compile(r"\b(?:our|my|internal\w*|ourselves|notes?|recording|link|deck|video|slides?|invite|summary)\b")
+MEETING = re.compile(r"\b(?:calls?|demo|meet|meeting|session|training|workshop|walk ?through|walk (?:\w+ ){1,2}through|talk|speak|chat|zoom|catch ?up|check ?(?:back )?in|kick ?off|visit)\b")
+
+
+def plain_task(x):
+    """Is it plainly a thing to send or do? "Give Dana a call" and "Complete the walkthrough" only begin like one."""
+    w = norm(x["what"])
+    return bool(DOING.match(w) and (THINGS.search(w) or not MEETING.search(w)))
+
+
 def to_meet(x, C):
     """Is this step plainly a meeting with the buyer: one that names them, or "Demo", or "Call on Thursday"? Only such a one is kept by a later call without a word to anybody."""
     w = norm(x["what"])
     names = "|".join({re.escape(n) for c, _ in C for p in c["people"] if p.get("side") == "them" for n in (norm(p["name"]), norm(p["name"]).split(" ")[0]) if n} | {"them", "him", "her"})
-    if any(DOING.match(k) for k in re.split(r"\b(?:to|and|then) (?=(?:send|share|get|give|bring|confirm|show|check|sign|find)\b)", w)) or re.search(r"\b(?:our|my|internal\w*|ourselves|notes?|recording|link|deck|video|slides?|invite)\b", w):
+    if any(DOING.match(k) for k in re.split(r"\b(?:to|and|then) (?=(?:send|share|get|give|bring|confirm|show|check|sign|find)\b)", w)) or THINGS.search(w):
         return False
     noun = rf"(?:(?:a|an|the|our|we|have|do|quick|short|brief|second|third|next|final|another|first|follow ?up|pilot|product|intro\w*|discovery|kick ?off|pricing|planning|weekly|video|phone) )*{MEET}"
     verb = r"(?:we )?(?:call|talk|speak|meet|catch ?up|touch base|reconnect|regroup)"
-    return bool(re.fullmatch(rf"(?:{noun}|{verb})(?: (?:call|meeting|session|demo))? ?{WHEN}*", w) or re.match(rf"(?:{noun}|{verb})(?: (?:call|meeting|session|demo))?(?: {WHEN}*)? ?(?:(?:with|to|for|between us and) )?(?:{names})\b(?! (?:and|s)\b)", w))
+    if re.search(rf"\bfor (?:{names})\b", w) or re.match(rf"(?:{verb}) (?:them|him|her) \w", w) and not re.fullmatch(rf"(?:{verb}) (?:them|him|her) (?:back ?)?{WHEN}*", w):
+        return False  # "Review for Dana", "Meet them halfway on price", "Call them with the final price"
+    return bool(re.fullmatch(rf"(?:{noun}|{verb})(?: (?:call|meeting|session|demo))? ?{WHEN}*", w) or re.match(rf"(?:{noun}|{verb})(?: (?:call|meeting|session|demo))?(?: {WHEN}*)? ?(?:(?:with|to|between us and) )?(?:{names})\b(?! (?:and|s)\b)", w))
 
 
 def meetish(x):
@@ -993,7 +1005,7 @@ def meetish(x):
 
 def perhaps_done(x, C, k, also=lambda: ()):
     """The day of a later call that may have seen to this late step, when it isn't plainly a thing to send or do. We ask, and hold nothing against the deal."""
-    if DOING.match(norm(x["what"])):
+    if plain_task(x):
         return None
     due = date.fromisoformat(x["due"])
     return next((ids_day(c) for c, _ in C[k + 1:] if ids_day(c) >= str(due - timedelta(3))), None) or next((on for at, on in sorted(also()) if at > (C[k][0].get("start") or "") and str(due) <= on <= str(due + timedelta(3))), None)
@@ -1023,7 +1035,7 @@ def said_before(C, k, x):
 
 def owed(C, also=lambda: ()):
     """What we said we would do on earlier calls, that nobody has ticked off."""
-    return [dict(x, on=ids_day(c)) for k, (c, n) in enumerate(C[:-1]) for x in n["next_steps"] if x["who"] == "us" and not x.get("done") and not kept(C, k, x, also)]
+    return [dict(x, on=ids_day(c), met=x.get("due") and perhaps_done(x, C, k, also)) for k, (c, n) in enumerate(C[:-1]) for x in n["next_steps"] if x["who"] == "us" and not x.get("done") and not kept(C, k, x, also)]
 
 
 def waiting(b):
@@ -1081,9 +1093,9 @@ def open_before(b, c, ids):
         if W:
             print(f"STILL OPEN on {name}: " + "; ".join(f"{x['about']} ({x['on']})" for x in W) + ". Did the buyer settle one on this call? Add a topic with the same `about`, handled true, and their words. Silence settles nothing")
         if O:
-            late = lambda x: bool(x.get("due")) and x["due"] < str(today())
+            late = lambda x: bool(x.get("due")) and x["due"] < str(today()) and not x["met"]
             O.sort(key=late, reverse=True)
-            print(f"WE SAID WE WOULD, on {name}: " + "; ".join(f"{x['what']} ({x['on']}{', LATE' * late(x)})" for x in O[:8]) + (f"; and {len(O) - 8} more" if len(O) > 8 else "") + f". If this call shows one was done: done '{name}' '<what>' --on <day>")
+            print(f"WE SAID WE WOULD, on {name}: " + "; ".join(f"{x['what']} ({x['on']}{', LATE' * late(x)}{', or was it this call?' if x['met'] == ids_day(c) else ''})" for x in O[:8]) + (f"; and {len(O) - 8} more" if len(O) > 8 else "") + f". If this call shows one was done: done '{name}' '<what>' --on <day>")
 
 
 def look(b, n, c):
@@ -1154,6 +1166,8 @@ def state(b, d, now=None):
     for k, (c, n) in enumerate(C):
         for x in n["next_steps"]:
             steps.append(dict(x, call=c["id"], on=ids_day(c), late=bool(x.get("due") and x["due"] < str(now) and not x.get("done") and (k == len(C) - 1 or x["who"] == "us") and not kept(C, k, x, also))))
+            if steps[-1]["late"] and k < len(C) - 1:
+                steps[-1]["carried"] = True
             if steps[-1]["late"] and not condition(x) and perhaps_done(x, C, k, also):
                 steps[-1].update(late=False, met=perhaps_done(x, C, k, also))
             if condition(x):
@@ -1166,6 +1180,8 @@ def state(b, d, now=None):
     def risk(level, what, ev=None, key=None, sort=2):  # the key stays the same while the days and counts in the words change. sort: 0 kills it, 1 speaks against it, 3 is only unheard
         rank[len(R)] = level, sort, (ev or {}).get("on") or "" if sort < 2 else ""
         R.append({"level": level, "what": what, "key": key or what, **({"quote": ev["quote"], "who": ev["who_said"], "call": ev["call"], "line": ev["line"]} if ev else {})})
+        if ev and ev.get("carried"):
+            R[-1]["carried"] = True
     if OPEN(d) and not C:
         soon = d.get("close") and (date.fromisoformat(d["close"]) - now).days <= 21
         risk(2 if soon else 1, (f"{many(W, 'call')} waiting to be read, so nothing backs it yet" if W else "No call has been read for it, so nothing backs it") + (f", and it is due {d['close']}" if soon else ""), key="No call has been read for it")
@@ -1247,8 +1263,9 @@ MUST = {"approver": "who signs", "timing": "when they need it", "money": "the mo
 def bucket(b, s):
     if not s["calls"]:
         return "no calls"
-    ours = sum(r["level"] == 2 and r["what"].startswith("We owe") for r in s["risks"])
-    bad = sum(r["level"] == 2 for r in s["risks"]) - ours + bool(ours)  # several late promises are one thing wrong: us
+    R = [r for r in s["risks"] if r["level"] == 2 and not r.get("carried")]  # they have talked since that promise, so it may well be kept: it is shown, and lowers nothing
+    ours = sum(r["what"].startswith("We owe") for r in R)
+    bad = len(R) - ours + bool(ours)  # several late promises are one thing wrong: us
     good = [f for f in s["said"] if f not in s["against"]]
     if not lacking(b, s) and not s["against"] and not bad:
         return "backed"
