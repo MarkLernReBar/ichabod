@@ -132,7 +132,13 @@ def merge(kind, i, mine, theirs):
             for x in a.get(part) or []:
                 if not x.get("done") and (x.get("line"), x.get(w)) in done:
                     x["done"] = done[x.get("line"), x.get(w)]
-        bare = lambda n: dump(dict(n, **{p: [{k: v for k, v in x.items() if k != "done"} for x in n.get(p) or []] for p in ("next_steps", "topics")}))
+        said = {(x.get("line"), x.get("about")): x["settled"] for x in b.get("topics") or [] if x.get("settled")}
+        for x in a.get("topics") or []:
+            if (x.get("line"), x.get("about")) in said:
+                x["settled"] = dict(said[x.get("line"), x.get("about")], **(x.get("settled") or {}))
+        if b.get("only") and C.deals_of(a) == C.deals_of(b):
+            a["only"] = sorted(set(a.get("only") or []) | set(b["only"]))
+        bare = lambda n: dump(dict(n, only=None, **{p: [{k: v for k, v in x.items() if k not in ("done", "settled")} for x in n.get(p) or []] for p in ("next_steps", "topics")}))
         return dump(a), bare(a) != bare(b)
     return mine, True
 

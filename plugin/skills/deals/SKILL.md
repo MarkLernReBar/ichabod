@@ -13,7 +13,7 @@ description: >
 
 - All of them: `C deals`, worst first (`--owner Sam`). One: `C deal hartley`.
 - Change: `C deal hartley stage=Proposal amount=41000 close=2026-03-01 owner="Sam Ortiz" call=commit`. `call` is the rep's own word: commit, likely or maybe. `touched=today` when there was contact that wasn't a call. `status=won` or `lost` closes it today; add `close=` for another day. Ask if anything promised still has to happen.
-- A promise that was kept: `C done hartley contract`, `--on 2026-12-18` if it wasn't today.
+- A promise that was kept: `C done hartley contract`, `--on 2026-12-18` if it wasn't today. If the words fit more than one thing it changes nothing and lists them: pick with more words, `--step`, `--worry` or `--call`, and ask the user if you can't tell.
 - The buyer named a ceiling ("under thirty five"), not a price? That isn't the amount. Ask what you will quote.
 
 First see that the numbers are fresh. If a CRM is connected, bring amounts, stages and close dates from it: save its answer to a file and `C deals --load <file>` (JSON or CSV). It matches by the CRM's id, then by exact name, never removes a deal, and lists the rows it couldn't use. If calls are waiting (`C list --unread`), read them first or say how many aren't in.

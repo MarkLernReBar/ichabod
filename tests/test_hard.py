@@ -276,7 +276,7 @@ class Folder(Base):
     def test_a_worry_stays_until_the_buyer_settles_it(self):
         self.start()
         w = {"type": "price", "about": "price too high", "quote": "last time this took us four months", "handled": False}
-        first = self.one(facts=[], topics=[w])
+        self.one(facts=[], topics=[w])
         say = lambda day, *T: self.one("Call " + day, at=day, talk=[("Sam Ortiz", 1, f"Hello on the {day}. The price is settled then."), ("Dana Reyes", 9, "Yes, the price works for us now.")], facts=[], next_steps=[], scores=[], moments=[], suggest=[], topics=list(T))
         yes = {"type": "price", "about": "Price too high", "handled": True}
         left = lambda: "Left unanswered: price too high" in self.ok("deal", "Hartley")
@@ -290,10 +290,84 @@ class Folder(Base):
         self.assertNotIn("left unanswered", self.ok("said"))
         self.ok("forget", last, "--yes")
         self.assertTrue(left())
-        self.assertIn("Settled, on your word", self.ok("done", "Hartley", "price too"))
+        self.assertIn("Settled on Hartley fleet, on your word", self.ok("done", "Hartley", "price too"))
         self.assertFalse(left())
-        m = json.loads(read(os.path.join(self.d, "notes", first + ".json")))
-        self.assertTrue(m["topics"][0]["done"])
+
+    def test_words_that_fit_a_promise_and_a_worry(self):
+        self.start()
+        i = self.one(facts=[], topics=[{"type": "price", "about": "price", "quote": "last time this took us four months", "handled": False}],
+                     next_steps=[{"who": "us", "what": "Send a price for ten", "quote": "I'll send the contract on Thursday"}, {"who": "us", "what": "Send a price for twenty", "quote": "I'll send the contract on Thursday"}])
+        f = os.path.join(self.d, "notes", i + ".json")
+        was = read(f)
+        e = self.no("done", "Hartley", "price")
+        for w in ("fits 3 things", "nothing was changed", "step: Send a price for ten (" + i, "worry: price (" + i):
+            self.assertIn(w, e)
+        self.assertIn("fits 2 things", self.no("done", "Hartley", "price", "--step"))
+        self.assertEqual(read(f), was)
+        self.assertIn("Done: Send a price for ten", self.ok("done", "Hartley", "price for ten"))
+        self.assertIn("Left unanswered: price", self.ok("deal", "Hartley"))
+        self.assertIn("Settled", self.ok("done", "Hartley", "price", "--worry"))
+        self.assertNotIn("Left unanswered: price", self.ok("deal", "Hartley"))
+        self.assertIn("no open", self.no("done", "Hartley", "price", "--worry"))
+        n = json.loads(was)  # read again: two promises on one line, and only the kept one counts as kept
+        again = {k: [{q: v for q, v in x.items() if q in ("field", "value", "quote", "type", "about", "handled", "who", "what", "key", "score", "why", "tag")} for x in n[k]] for k in C.PARTS}
+        again["next_steps"][1]["done"] = "2026-01-01"  # nor does saying so in a note
+        self.ok("note", i, "-", stdin=json.dumps(dict(again, deal="Hartley fleet", kind="demo", summary="x")))
+        m = json.loads(read(f))
+        self.assertEqual([bool(x.get("done")) for x in m["next_steps"]], [True, False])
+        self.assertNotIn("Left unanswered: price", self.ok("deal", "Hartley"))
+
+    def test_the_same_promise_on_two_calls(self):
+        self.start()
+        s = [{"who": "us", "what": "Send the contract", "quote": "I'll send the contract on Thursday"}]
+        a = self.one(facts=[], topics=[], next_steps=s)
+        b = self.one("Later", at="2026-12-22", talk=TALK + [("Sam Ortiz", 50, "Bye now.")], facts=[], topics=[], next_steps=s)
+        self.assertIn("fits 2 things", self.no("done", "Hartley", "contract"))
+        self.ok("done", "Hartley", "contract", "--call", a)
+        got = [bool(json.loads(read(os.path.join(self.d, "notes", i + ".json")))["next_steps"][0].get("done")) for i in (a, b)]
+        self.assertEqual(got, [True, False])
+
+    def test_a_worry_settled_on_one_deal_stays_on_the_other(self):
+        i, n = self.two()
+        n["topics"][0].update(about="too dear", deal=["Hartley cards", "Hartley fleet"])
+        self.ok("note", i, "-", stdin=json.dumps(n))
+        left = lambda: ["Left unanswered: too dear" in self.ok("deal", d) for d in ("Hartley fleet", "Hartley cards")]
+        self.assertEqual(left(), [True, True])
+        home, other, db = self.d, os.path.join(self.tmp, "other"), FakeDb()
+        self.up(db)
+        self.down(db, other)
+        self.ok("done", "Hartley fleet", "too dear")
+        self.assertEqual(left(), [False, True])
+        self.assertIn("too dear. 1 call, 2 deals worth no amounts, left unanswered 1 time", self.ok("said"))
+        self.up(db)
+        self.d = home  # the other session settles the other one meanwhile
+        self.ok("done", "Hartley cards", "too dear")
+        self.assertEqual(left(), [True, False])
+        self.assertNotIn("changed in both", self.down(db))
+        self.assertEqual(left(), [False, False])
+        self.ok("note", i, "-", stdin=json.dumps(n))
+        self.assertEqual(left(), [False, False])
+
+    def test_no_is_an_answer(self):
+        self.start()
+        self.ok("deal", "Hartley cards", "account=Hartley")
+        self.ok("deal", "Brava", "amount=1")
+        n = {"deal": "Hartley fleet", "account": "Hartley", "kind": "demo", "summary": "x"}
+        i, k = [self.one(t, at=day, talk=self.TWO + [("Dana Reyes", 30, f"Brava told us about you, {t}.")], note=None) for t, day in (("One", "2026-12-21"), ("Two", "2026-12-22"))]
+        for x in (i, k):
+            self.assertIn(f"If not: only {x}", self.ok("note", x, "-", stdin=json.dumps(n)))
+        self.assertIn("only about Hartley fleet", self.ok("only", i))
+        o = self.ok("check")
+        self.assertNotIn(i, o)
+        self.assertIn(k, o)
+        self.assertNotIn("Was it about", self.ok("note", i, "-", stdin=json.dumps(n)))  # still no when it is read again
+        home, db = self.d, FakeDb()
+        self.up(db)
+        self.down(db, os.path.join(self.tmp, "other"))
+        self.assertNotIn(i, self.ok("check"))
+        self.d = home
+        self.ok("only", k)
+        self.assertNotIn("hint", self.ok("check"))
 
     def test_a_promise_from_an_earlier_call(self):
         self.start()
@@ -443,6 +517,26 @@ class RealShapes(Base):
         D = {d["link"]: d["name"] for d in json.loads(self.ok("export", "deals"))}
         self.assertEqual(D, {"d1": "Hartley fleet", "d2": "Renamed since"})  # the CRM's id decides, not the name
         self.assertNotIn("the CRM also has", self.ok("check"))
+
+    def test_the_crm_has_already_said_which_deals(self):
+        talk = "Sam Ortiz: How did the pilot go?\nDana Reyes: Well, and the vans can wait."
+        self.start()
+        self.ok("deal", "Third one", "account=Hartley")
+        rows = [["k1", "d1", "Hartley fleet", "2026-01-12", talk, ""], ["k1", "d2", "Hartley vans", "2026-01-12", talk, ""]]
+        self.ok("add", self.warehouse(rows))
+        i = "2026-01-12-hartley-fleet"
+        n = {"deal": ["Hartley fleet", "Hartley vans"], "account": "Hartley", "kind": "demo", "summary": "x"}
+        self.assertNotIn("Was it about", self.ok("note", i, "-", stdin=json.dumps(n)))
+        self.assertNotIn("hint", self.ok("check"))
+        self.ok("note", i, "-", stdin=json.dumps(dict(n, deal="Hartley fleet")))
+        self.assertIn("under Hartley vans", self.ok("check"))
+        self.ok("only", i)
+        self.assertNotIn("hint", self.ok("check"))
+        self.assertNotIn("vans", read(os.path.join(self.d, "notes", i + ".json")))
+        self.ok("add", self.warehouse(rows + [["k1", "d9", "Hartley boats", "2026-01-12", talk, ""]]))
+        o = self.ok("check")  # a deal nobody has asked about yet
+        self.assertIn("under Hartley boats", o)
+        self.assertNotIn("Hartley vans", o)
 
     def test_an_erased_deal_leaves_the_calls_that_stay(self):
         talk = "Sam Ortiz: How did the pilot go?\nDana Reyes: Well, thank you."
