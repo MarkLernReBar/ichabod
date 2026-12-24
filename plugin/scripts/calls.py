@@ -43,6 +43,10 @@ FREE = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com",
 KINDS = ("discovery", "demo", "proposal", "negotiation", "check-in", "renewal", "internal", "other")
 
 
+class Ask(Exception):
+    """Nothing went wrong: this needs the user's yes first."""
+
+
 class Oops(Exception):
     pass
 
@@ -970,7 +974,17 @@ def to_meet(x, C):
     names = "|".join({re.escape(norm(p["name"]).split(" ")[0]) for c, _ in C for p in c["people"] if p.get("side") == "them"} - {""}) or "them"
     noun = re.match(r"(\w+ ){0,3}?(demo|meeting|call|session|workshop|walkthrough|checkin|presentation|kickoff)\b(?! (video|notes?|recording|link|deck|script|access|account|environment|plan)\b)", w.replace("check in", "checkin").replace("kick off", "kickoff"))
     does = re.match(r"(send|share|write|give|bring|get|prepare|record|cancel|put|ask|invite|add|fix|make|confirm|check|draft|finish|call|answer|find|explain|review|update|tell|show|remind|introduce|come|take|chase|pass|follow)\b", w)
-    return bool(noun and not does or re.match(rf"(we )?((call|talk|speak|meet|catch up)( to| with)?( again| back| on| at| in| them| him| her| {names}|$)|(talk|speak|meet|catch up) about (?!.*\binternal|.*\b(?:with|to) (?!them\b|him\b|her\b|(?:{names})\b))|(walk|go) through .*together)", w))
+    talk = re.match(r"(?!.*\b(?:internal\w*|with our|between ourselves)\b)(?:(?:a|an|the|our|quick|short|brief|second|third|next|final|another|first|follow ?up|review|intro\w*|discovery|kick ?off|pricing|planning|joint|group|technical|team|video|phone) ){0,4}(?:call|meeting|session|chat|demo|sync|catch ?up|check ?in) (?:with|between|about|to (?:go|run|walk|talk|look|review|discuss|cover|agree|plan|finali[sz]e|close|sign))\b", w)
+    see = re.match(r"(?!.*\b(?:internal\w*|with our|between ourselves)\b)(?:we )?(?:meet(?:ing)?(?! (?:the |our |your |their )?(?:\w+ )?(?:deadlines?|targets?|requirements?|criteria|needs?|demands?|budget|price|cost|date)\b)|touch base|reconnect|regroup|sync up|sync with|catch up|speak (?:with|again))\b", w)
+    return bool(talk or see or noun and not does or re.match(rf"(we )?((call|talk|speak|meet|catch up)( to| with)?( again| back| on| at| in| them| him| her| {names}|$)|(talk|speak|meet|catch up) about (?!.*\binternal|.*\b(?:with|to) (?!them\b|him\b|her\b|(?:{names})\b))|(walk|go) through .*together)", w))
+
+
+def perhaps_met(x, C, k):
+    """The day of a later call that this late step may have been, when its words speak of a meeting and can't settle it. We ask, and hold nothing against the deal."""
+    w = norm(x["what"])
+    if not re.search(r"\b(?:call|meet|meeting|session|demo|chat|talk|speak|review|visit|workshop|walkthrough|walk|sync|kick ?off|presentation|present|catch ?up|check ?in|follow ?up|intro\w*|go over|go through)\b", w) or re.match(r"(?:send|share|write|give|bring|prepare|draft|record|add|fix|finish|answer|find|explain|update|tell|remind|chase|pass|cancel|confirm|email|forward|call(?! (?:with|to|about|on|at|again|back)\b))\b", w):
+        return None
+    return next((ids_day(c) for c, _ in C[k + 1:] if ids_day(c) >= str(date.fromisoformat(x["due"]) - timedelta(3))), None)
 
 
 def elsewhere(b, i):
@@ -1062,12 +1076,12 @@ def open_before(b, c, ids):
 
 def look(b, n, c):
     """Each claim beside the words around its quote, for a second look: every fact, and any other point where the words nearby may change it."""
-    G, after, flag = {}, {}, False
+    G, before, after, flag = {}, {}, {}, False
     P = [(p, i, x) for p in ("facts", "suggest", "next_steps", "topics") for i, x in enumerate(n[p], 1) if x.get("quote")]
     room = 280 if len(P) < 13 else 170
     for p, i, x in P:
         k = Cut(c, x["quote"], x["line"])
-        why = list(k.near)
+        why = [y for y in k.near if not y.endswith("is near it") or p == "topics" and x.get("handled") or p == "suggest"]  # beside a fact the words themselves are shown
         if p == "next_steps" and (x["who"] == "us") != (x["side"] == "us"):
             why.insert(0, "their step, but the words are ours: it isn't their promise" if x["who"] == "them" else "our step, in the buyer's words: right if they agreed to it, or we said yes")
         if to_bot(c, x["line"]):
@@ -1079,11 +1093,13 @@ def look(b, n, c):
             why.insert(0, f"it hangs on something ({hang}): say so when you offer it")
         if p == "facts" and not x.get("against"):
             w = next((w for w in norm(x["quote"]).split() if w in NOT | DOUBT | {"if", "until"}), None)
-            if w:
-                why.insert(0, f'"{w}" is in it')
-            flag = flag or bool(why)
-        then = went_on(c, x["line"] + getattr(k, "turns", 0)) if p == "facts" and x["field"] in ("money", "approver") or p == "suggest" and x["set"] == "amount" or p == "next_steps" and x.get("due") else []
-        if p == "facts" or why or then:
+            flag = flag or bool(w or k.near)
+        weigh = p == "facts" and x["field"] in ("money", "approver") or p == "suggest" and x["set"] in ("amount", "close") or p == "next_steps" and x.get("due")
+        then = went_on(c, x["line"] + getattr(k, "turns", 0)) if weigh else []
+        if weigh and x["side"] == "us" and x["line"] > 1 and not re.search(r"\b(?:ill|well|will|let me)\b", norm(x["quote"])):  # "Great, the twentieth it is": what the buyer had said to that
+            y = c["turns"][x["line"] - 2]
+            before[x["line"]] = f"{y['who']}: {few(y['text'], 160)}"
+        if p == "facts" or why or then or x["line"] in before:
             claim = {"facts": lambda: f"{x['field']}{', against it' if x.get('against') else ''}: {x['value']}", "suggest": lambda: f"{x['set']} to {x['to']}", "next_steps": lambda: f"{x['who']}: {x['what']}" + (f", due {x['due']}" if x.get("due") else ""), "topics": lambda: f"{x['about']}" + {True: ", handled", False: ", open"}.get(x.get("handled"), "")}[p]()
             G.setdefault((k.shown(room), x["who_said"], x["line"]), []).append(f"{p} {i}, {claim[:160]}" + (f"  <- {'; '.join(why)}" if why else ""))
             after[x["line"]] = max(after.get(x["line"], []), then, key=len)
@@ -1091,7 +1107,7 @@ def look(b, n, c):
         return
     print("LOOK AGAIN, each claim beside the words it was cut from:")
     for (t, who, line), L in G.items():
-        print("  " + "\n  ".join(L) + f"\n      {who}, line {line}: {t}" + "".join(f"\n        then {l}" for l in after[line]))
+        print("  " + "\n  ".join(L) + (f"\n        before it {before[line]}" if line in before else "") + f"\n      {who}, line {line}: {t}" + "".join(f"\n        then {l}" for l in after[line]))
     print("The words are there. Whether they mean what you wrote is for you to check: fix what doesn't hold." + (" A fact counts for the deal. If what they said stands against it closing as entered (no budget, a signer unsure, a condition not met), add \"against\": true." if flag else ""))
 
 
@@ -1126,6 +1142,8 @@ def state(b, d, now=None):
     for k, (c, n) in enumerate(C):
         for x in n["next_steps"]:
             steps.append(dict(x, call=c["id"], on=ids_day(c), late=bool(x.get("due") and x["due"] < str(now) and not x.get("done") and (k == len(C) - 1 or x["who"] == "us") and not kept(C, k, x, also))))
+            if steps[-1]["late"] and not condition(x) and perhaps_met(x, C, k):
+                steps[-1].update(late=False, met=perhaps_met(x, C, k))
             if condition(x):
                 steps[-1].update(hangs=condition(x), passed=steps[-1]["late"], late=False)
     if C:
@@ -1164,6 +1182,8 @@ def state(b, d, now=None):
         for x in steps:
             if x["late"]:
                 risk(2 if x["who"] == "us" else 1, f"{'We owe' if x['who'] == 'us' else 'They owe'}: {x['what']} (due {x['due']})", x, f"{'We owe' if x['who'] == 'us' else 'They owe'}: {x['what']}", 0)
+            elif x.get("met"):
+                risk(1, f"Did this happen on {x['met']}? {x['what']} (due {x['due']})", x, f"Did this happen? {x['what']}", 3)
             elif x.get("passed"):
                 risk(1, f"Never firm, and its day has passed: {x['what']} ({x['due']}{hangs(x)})", x, f"Never firm, and its day has passed: {x['what']}", 0)
         if len(buyers) == 1 and len(C) > 1:
@@ -1869,6 +1889,9 @@ def cmd_note(a, b):
     if ours:
         print("Only we said this, the buyer didn't: " + ", ".join(ours))
     for x in n["suggest"]:
+        if x["side"] != "them":
+            print(f"NOT SUGGESTED, {x['set']} to {x['to']}: only we said it. If the buyer agreed, quote the buyer")
+            continue
         print(f"SUGGEST {x['set']} to {x['to']}: {x['who_said']} said \"{x['quote']}\"" + (f". It hangs on something ({condition(x)}): say so when you offer it" if condition(x) else ""))
 
 
@@ -1976,7 +1999,7 @@ def cmd_deal(a, b):
         print(json.dumps(s, ensure_ascii=False, indent=1))
         return
     print(f"{d['name']}" + (f" ({d['account']})" if d.get("account") and d["account"] != d["name"] else ""))
-    print("  " + ", ".join(x for x in (d.get("stage"), money(d["amount"], d.get("currency") or b.cur) if d.get("amount") is not None else "no amount", f"closes {d['close']}" if d.get("close") else "no close date", f"owner {d['owner']}" if d.get("owner") else None, f"the rep calls it {d['call']}" if d.get("call") else None) if x))
+    print("  " + ", ".join(x for x in (None if OPEN(d) else d["status"].upper(), d.get("stage") if OPEN(d) else None, money(d["amount"], d.get("currency") or b.cur) if d.get("amount") is not None else "no amount", f"{'closes' if OPEN(d) else 'on'} {d['close']}" if d.get("close") else "no close date", f"owner {d['owner']}" if d.get("owner") else None, f"the rep calls it {d['call']}" if d.get("call") else None) if x))
     no = lacking(b, s) if s["calls"] and OPEN(d) else []
     print(f"  {many(len(s['calls']), 'call')} read, last {s['last'] or 'never'}{', ' + str(s['waiting']) + ' more waiting to be read' if s['waiting'] else ''}. {BUCKETS[bucket(b, s)]}: the buyer has told us {len(s['said'])} of {len(b.fields)} things that matter" + (f", {len(s['against'])} of them against it" if s["against"] else "") + "." + (f" Also: {'; '.join(no)}." if no else ""))
     if new:
@@ -2376,7 +2399,7 @@ def cmd_forecast(a, b):
         print(f"Target for {lo} to {hi}: {money(T[0]['amount'], T[0]['currency'])}")
     else:
         near = sorted({(f, t) for (f, t, _), x in latest(b.targets).items() if x["amount"] is not None and f <= str(today()) <= t} - {(str(lo), str(hi))})
-        print(f"No target for the team to {hi}. Set one: target 500000" + (f" --by {hi}" if a.by else "") + "".join(f". There is one for {f} to {t}: forecast --from {f} --by {t}" for f, t in near))
+        print(f"No target for the team to {hi}. Set one: target 500000" + (f" --from {lo} --by {hi}" if a.by or getattr(a, "start", None) else "") + "".join(f". There is one for {f} to {t}: forecast --from {f} --by {t}" for f, t in near))
     if won:
         print(f"Already won: {total(b, won)} ({len(won)})")
     theirs = {s["deal"]["id"]: s["theirs"] for s in G["backed"] if s["theirs"] is not None}
@@ -2456,7 +2479,7 @@ def cmd_today(a, b):
                 print("  " + l)
             if len(L) > n:
                 print(f"  and {len(L) - n} more")
-    line = lambda t: f"{t[1]}: {t[2]['what']}, " + (f"due {t[2]['due']}{hangs(t[2])}{(' LATE' if not t[2].get('hangs') else ', and that day has passed') if t[2]['due'] < now else ' TODAY' if t[2]['due'] == now else ''}" if t[2].get("due") else f"no date{hangs(t[2])}, said {t[2]['on']}") + f". {few(t[2]['quote'], 80)}"
+    line = lambda t: f"{t[1]}: {t[2]['what']}, " + (f"due {t[2]['due']}{hangs(t[2])}{(f". Was that the call on {t[2]['met']}?" if t[2].get('met') else ' LATE' if not t[2].get('hangs') else ', and that day has passed') if t[2]['due'] < now else ' TODAY' if t[2]['due'] == now else ''}" if t[2].get("due") else f"no date{hangs(t[2])}, said {t[2]['on']}") + f". {few(t[2]['quote'], 80)}"
     order = lambda L: [line(t) for t in sorted(L, key=lambda t: (t[0], big(t[3]), t[1]))]
     show("WE OWE. Done already? done '<deal>' '<what>' --on <day>", order(ours), 40)
     show("THEY OWE", order(theirs))
@@ -2772,11 +2795,11 @@ def cmd_forget(a, b):
         like = lookalikes(b, d, ids)
         also = f"These calls look like the same customer's and aren't part of it: {', '.join(like)}. If they should go too, erase each: forget <call> --yes" if like else ""
         if not a.yes:
-            raise Oops((f"some of its calls were also about {', '.join(both)}, which would lose them. " if both else "") + f"this erases the deal {d['name']} and {many(len(ids), 'call')} for good{': ' * bool(ids)}{', '.join(ids)}. Add --yes" + ("\n  " + also if also else ""))
+            raise Ask((f"some of its calls were also about {', '.join(both)}, which would lose them. " if both else "") + f"this erases the deal {d['name']} and {many(len(ids), 'call')} for good{': ' * bool(ids)}{', '.join(ids)}. Add --yes" + ("\n  " + also if also else ""))
     else:
         d, ids = None, [b.call(a.call)["id"]]
         if not a.yes:
-            raise Oops(f"this erases {ids[0]} and its note for good. Add --yes")
+            raise Ask(f"this erases {ids[0]} and its note for good. Add --yes")
     left = [] if d else [b.deals[i] for i in deals_of(b.notes.get(ids[0]) or {}) if i in b.deals]
     near = sorted({c["id"] for x in left for c, _ in deal_calls(b, x["id"])} - set(ids))
     for i in ids:
@@ -2796,6 +2819,14 @@ def cmd_forget(a, b):
     print("Erased " + ", ".join(([f"the deal {d['name']}"] if d else []) + ids) + ". The recording, and any file it came from, are still wherever they were. So are exports, and saved copies of the page: those are out of reach from here.")
     if d and also:
         print(also)
+    text = ""
+    if d and os.path.exists(os.path.join(b.root, "deals.jsonl")):
+        with open(os.path.join(b.root, "deals.jsonl"), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    name = {norm(x) for x in (d["name"], d.get("account")) if x} if d else set()
+    still = sorted({b.deals[e["deal"]]["name"] for _, e in deal_lines(text, warn=False) if e["deal"] in b.deals and e["deal"] != d["id"] and any(isinstance(v, str) and norm(v) in name for v in e["set"].values())}) if d else []
+    if still:
+        print(f"The name is still written in the history of {', '.join(still)}, which stays. To take it out, erase that too: forget '<deal>' --deal --yes")
     if near:
         print("Notes on other calls may repeat what this one told you. Check each, and write it again if so: " + ", ".join(near))
     for x in left:
@@ -2981,7 +3012,13 @@ def main(argv=None):
         sys.stdout.flush()
     except BrokenPipeError:  # `| head` has seen enough
         os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+    except Ask as e:
+        print(f"NOTHING ERASED YET: {e}", file=sys.stderr)
+        return 1
     except (Oops, OSError, json.JSONDecodeError) as e:
+        if os.name == "nt" and getattr(e, "errno", None) == 22 and not getattr(e, "filename", None):  # Windows says "invalid argument" for a pipe that has closed
+            os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+            return 0
         print(f"error: {e}", file=sys.stderr)
         return 1
     return 0

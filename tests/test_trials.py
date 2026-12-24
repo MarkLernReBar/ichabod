@@ -110,6 +110,44 @@ class Trials(Base):
         for w, yes in (("Talk about the north", True), ("Talk about the price with our CFO", False), ("Talk about it internally", False), ("Talk about the plan with them", True)):
             self.assertEqual(C.to_meet({"what": w}, []), yes, w)
 
+    def test_how_people_write_a_meeting(self):
+        for w in ("Call with the owners", "Call with the CFO", "Call to go over the order form", "Follow-up call with Dana", "Review call with Priya", "Meet to go through the questions", "Meet the owners", "Touch base on the contract", "Reconnect with Dana", "Meeting with legal", "Demo for the team", "Second call with their CFO"):
+            self.assertTrue(C.to_meet({"what": w}, []), w)
+        for w in ("Call the reference customer", "Send a demo link", "Meet the deadline for the plan", "Call with our own lawyer", "Send notes from the call", "Review the contract", "Follow up on the invoice"):
+            self.assertFalse(C.to_meet({"what": w}, []), w)
+
+    def test_a_meeting_we_cannot_be_sure_of_is_asked_about(self):
+        step = lambda w: [{"who": "us", "what": w, "due": "2026-12-15", "quote": "Tuesday is fine"}]
+        self.call(["Tuesday?", "Tuesday is fine."], at="2026-12-08", next_steps=step("Get the owners on a call"))
+        self.now("2026-12-16")
+        self.assertTrue(any(r.startswith("We owe: Get the owners") for r in self.risks()))  # no later call: it is late
+        self.call(["Hi there.", "Hello."], at="2026-12-15")
+        self.assertTrue(any(r.startswith("Did this happen on 2026-12-15? Get the owners") for r in self.risks()), self.risks())
+        self.assertFalse(any("We owe" in r for r in self.risks()))
+        self.assertIn("Was that the call on 2026-12-15?", self.ok("today"))
+        self.ok("done", "Hartley", "owners", "--on", "2026-12-15")
+        self.assertNotIn("Get the owners", self.ok("today"))
+
+    def test_our_own_yes_is_not_theirs(self):
+        i = self.call(["Shall we say the twentieth?", "It could work, if the partners say yes.", "Great, the twentieth it is."], at="2026-12-15")
+        o = self.saved(i, next_steps=[{"who": "us", "what": "Sign", "due": "2027-01-20", "quote": "the twentieth it is"}], suggest=[{"set": "close", "to": "2027-01-20", "quote": "Great, the twentieth it is"}])
+        self.assertIn("NOT SUGGESTED, close to 2027-01-20: only we said it", o)
+        self.assertRegex(o, "before it .*It could work, if the partners say yes")
+
+    def test_a_lost_deal_says_so(self):
+        self.call(["Hi.", "Hello."])
+        self.ok("deal", "Hartley", "stage=Proposal", "status=lost")
+        self.assertRegex(self.ok("deal", "Hartley"), "LOST")
+        self.assertNotIn("Proposal", self.ok("deal", "Hartley"))
+
+    def test_a_name_left_in_another_deals_history(self):
+        self.call(["Hi.", "Hello."])
+        self.ok("deal", "Hartley", "account=Hartley Freight")
+        self.ok("deal", "Acorns", "account=Hartley Freight")
+        self.ok("deal", "Acorns", "account=Little Acorns")
+        self.assertIn("NOTHING ERASED YET", self.no("forget", "Hartley", "--deal"))
+        self.assertIn("still written in the history of Acorns", self.ok("forget", "Hartley", "--deal", "--yes"))
+
     def test_a_promise_said_twice_is_one(self):
         s = {"who": "us", "what": "Send a reference", "quote": "I'll get you a reference"}
         self.call(["I'll get you a reference.", "Good."], at="2026-12-01", next_steps=[dict(s, due="2026-12-04")])

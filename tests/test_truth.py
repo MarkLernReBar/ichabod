@@ -151,7 +151,7 @@ class Truth(Base):
             self.assertTrue(taken, q + o)
 
     def test_a_condition_a_question_or_a_gap_is_shown(self):
-        for q, said, why in (("We will sign ... in January", "We will sign with Samsara this week and maybe look at you in January", "words are left out of the middle"), ("we will sign in January", "Well, we will sign in January if legal is done.", '"if" is near it'),
+        for q, said, why in (("We will sign ... in January", "We will sign with Samsara this week and maybe look at you in January", "words are left out of the middle"), ("we will sign in January", "Well, we will sign in January if legal is done.", 'add "against": true'),
                              ("could we sign in January", "So could we sign in January?", "it is a question"), ("The budget is approved", "The budget is approved. But not for this.", 'the next sentence starts with "but"')):
             taken, o = self.try_quote(q, said)
             self.assertTrue(taken)
@@ -172,7 +172,7 @@ class Truth(Base):
         P = [{"quote": f"point number {k} here"} for k in range(25)]
         o = self.call(talk, facts=[dict(x, field="pain", value=f"claim {k} " * 60) for k, x in enumerate(P[:9])], topics=[dict(x, type="risk", about=f"worry {k}", handled=False) for k, x in enumerate(P[9:17])], next_steps=[dict(x, who="them", what=f"step {k}") for k, x in enumerate(P[17:])])[1]
         self.assertLess(len(o), 13000)
-        self.assertEqual(o.count("point number"), 25)
+        self.assertEqual(o.count("point number"), 9)  # the facts, not each worry with an "if" beside it
 
     def test_a_step_in_the_wrong_mouth(self):
         o = self.good(next_steps=[dict(STEPS[0], who="them"), dict(STEPS[1], who="us")])[1]

@@ -98,4 +98,4 @@ Only then tell the user.
 
 Lead with what changed for the deal and what the user has to do, with the words behind it. Then the one thing to do differently next time. No recap.
 
-`SUGGEST` lines are changes the buyer's words support. Offer them, numbered. On a yes, with no CRM: `C deal <deal> amount=41000`. With one, "Back to the CRM" in `${CLAUDE_PLUGIN_ROOT}/skills/deals/SKILL.md`, which also logs the calls there.
+`SUGGEST` lines are changes the buyer's words support. A ceiling ("under thirty five") isn't an amount: don't suggest it. Offer them, numbered. On a yes, with no CRM: `C deal <deal> amount=41000`. With one, "Back to the CRM" in `${CLAUDE_PLUGIN_ROOT}/skills/deals/SKILL.md`, which also logs the calls there.

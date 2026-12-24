@@ -3,7 +3,7 @@
 Offer it once the first calls are in. Fill in the two blanks first. A scheduled run often can't see a folder on somebody's computer: suggest the page.
 
 > Catch up on my sales calls with Ichabod's calls skill.
-> They are kept here: **[link to the page, or the folder's full path]**. My recorder is **[Fathom]**.
+> They are kept here: **[link to the page, or the folder's full path]**. My recorder is **[Fathom, or: none, I put files in this folder: path]**.
 >
 > 1. If that is a page, bring it down first with Ichabod's live skill. If you can't open the page or folder, stop and tell me; don't start another.
 > 2. Follow the skill's recorders.md to find every call that isn't in yet, not only yesterday's, and add them. Read and note those, and any that are in but not read yet.
