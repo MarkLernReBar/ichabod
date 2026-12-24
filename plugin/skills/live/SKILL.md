@@ -20,7 +20,7 @@ The page is a private Claude artifact. Its database holds everything a calls fol
 3. Declare its database, with exactly this, so that someone who can only view the page can't read the calls:
    `{"db": {"rules": [{"path": "", "read": "interact", "write": "interact"}]}}`
 4. `C cloud out --slug <artifact id>` and send it up, as below.
-5. Tell them: it is private to them, it works on their phone, and what they do there waits for Claude.
+5. Give them the page's link, and tell them: it is private to them, it works on their phone, and what they do there waits for Claude.
 
 ## Every time: down, work, up
 

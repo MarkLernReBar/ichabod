@@ -1,0 +1,256 @@
+"""What goes wrong in real life: odd files, half-written folders, two sessions at once."""
+import csv, io, json, os, re, subprocess, sys, time, unittest, zipfile
+import shapes
+from test_calls import NOTE, ROOT, TALK, Base, C, Cloud, cloud, read, transcripts, vtt
+
+
+def docx(text, names=("word/document.xml",)):
+    from xml.sax.saxutils import escape
+    W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    p = "".join("<w:p><w:r>" + "<w:br/>".join(f'<w:t xml:space="preserve">{escape(l)}</w:t>' for l in b.split("\n")) + "</w:r></w:p>" for b in text.split("\n\n"))
+    o = io.BytesIO()
+    with zipfile.ZipFile(o, "w") as z:
+        for n in names:
+            z.writestr(n, f'<?xml version="1.0"?><w:document xmlns:w="{W}"><w:body>{p}</w:body></w:document>')
+    return o.getvalue()
+
+
+class Recorders(unittest.TestCase):
+    def good(self, c):
+        self.assertEqual([x["text"] for x in c["turns"]][:2], [shapes.A, shapes.B])
+        self.assertNotEqual(c["turns"][0]["who"], c["turns"][1]["who"])
+        self.assertLess(len(c["turns"]), 4)
+        self.assertIn(c["turns"][-1]["text"], (shapes.B, shapes.C))
+
+    def test_every_layout(self):
+        for k, v in shapes.SHAPES.items():
+            with self.subTest(k):
+                if k == "granola api":
+                    v = dict(v, hasMore=False)
+                c = transcripts.parse(v if isinstance(v, str) else json.dumps(v))
+                self.good(c)
+                if isinstance(v, str):
+                    self.good(transcripts.parse(transcripts.decode(docx(v))))
+                    for enc in ("utf-8-sig", "utf-16", "utf-16-le"):
+                        self.good(transcripts.parse(transcripts.decode(v.encode(enc))))
+                    self.good(transcripts.parse(v.replace("\n", "\r\n")))
+
+    def test_days_in_the_heading(self):
+        for k in ("meet doc", "teams docx new"):
+            self.assertEqual(transcripts.parse(shapes.SHAPES[k])["start"], "2026-12-21")
+
+    def test_part_of_a_call_is_refused_and_parts_join(self):
+        a = shapes.SHAPES["granola api"]
+        with self.assertRaisesRegex(ValueError, "part of the call"):
+            transcripts.parse(json.dumps(a))
+        b = {"transcript": [{"speaker": {"source": "microphone", "attribution": "me", "name": "Sam Ortiz"}, "text": shapes.C, "start_time": "2026-12-21T15:00:30Z"}], "hasMore": False}
+        c = transcripts.join([json.dumps(a), json.dumps(b)])
+        self.good(c)
+        self.assertEqual(len(c["turns"]), 3)
+        self.assertEqual([(p["name"], p["side"]) for p in c["people"]], [("Sam Ortiz", "us"), ("Them", "them")])
+
+    def test_more_than_one_call_in_an_answer(self):
+        one = shapes.SHAPES["gong one"]
+        two = json.loads(json.dumps(one))
+        two["callTranscripts"].append({"callId": "2", "transcript": [{"speakerId": "77", "topic": "x", "sentences": [{"start": 0, "end": 4000, "text": "A different call about fuel cards."}]}]})
+        two["calls"].append({"metaData": {"id": "2", "title": "Fuel", "started": "2026-12-20T10:00:00Z"}, "parties": [{"speakerId": "77", "name": "Lee Park", "affiliation": "External"}]})
+        got = [transcripts.parse(x) for x in transcripts.several(json.dumps(two))]
+        self.assertEqual([(c["title"], c["start"][:10], c["turns"][0]["who"]) for c in got], [("Pilot", "2026-12-21", "Sam Ortiz"), ("Fuel", "2026-12-20", "Lee Park")])
+        for k, v in shapes.SHAPES.items():
+            self.assertEqual(len(transcripts.several(v if isinstance(v, str) else json.dumps(v))), 1, k)
+
+    def test_what_is_not_a_transcript_is_refused(self):
+        for b in (b"%PDF-1.7 ...", b"ID3\x03\x00\x00\x00\x00\x00 lots of sound" + bytes(500), docx("x", ("xl/workbook.xml",)), b"PK\x03\x04broken", b"{\\rtf1 hello}", b"<!doctype html><p>Sam: hi</p>", b'{"transcript": [{"speaker": "Sam", "text": "cut sh', b"", b"   \n"):
+            with self.subTest(b[:12]), self.assertRaises(ValueError):
+                transcripts.parse(transcripts.decode(b))
+
+    def test_words_are_never_given_to_the_wrong_person(self):
+        c = transcripts.parse("Sam Ortiz: Hello there.\nSam Ortiz: How are things?\nDana: Not good.\nSam Ortiz: Sorry.\nPriya Nair: I sign the budget.")
+        self.assertEqual([x["who"] for x in c["turns"]], ["Sam Ortiz", "Dana", "Sam Ortiz", "Priya Nair"])
+        c = transcripts.parse("[0:01] Sam Ortiz: Two things.\nPrice: forty a month.\n[0:09] Dana Reyes: Fine.")
+        self.assertEqual([x["text"] for x in c["turns"]], ["Two things. Price: forty a month.", "Fine."])
+
+    def test_no_spaces_between_words(self):
+        c = transcripts.parse("Sam: 你好，一月可以签吗？\nLi: 我们一月不能保证。财务还没看过这个数字。")
+        c.update(id="x", mark="x")
+        self.assertEqual(C.locate(c, "财务还没看过")[0], 2)
+        self.assertGreater(c["turns"][1]["d"], 3)
+
+
+class Folder(Base):
+    def put(self, n, b):
+        p = os.path.join(self.tmp, n)
+        with open(p, "wb") as f:
+            f.write(b)
+        return p
+
+    def test_a_quote_keeps_its_not(self):
+        self.start()
+        talk = [("Sam Ortiz", 1, "Can you sign in January?"), ("Dana Reyes", 5, "I can't promise January. No, we can meet on the sixth. We are not in any way ready to sign.")]
+        i = self.one(talk=talk, note=None)
+        n = lambda q: json.dumps({"kind": "demo", "summary": "x", "facts": [{"field": "timing", "value": "January", "quote": q}]})
+        self.assertIn("cant", self.no("note", i, "-", stdin=n("promise January")))
+        self.assertIn("not", self.no("note", i, "-", stdin=n("We are ... ready to sign")))
+        self.ok("note", i, "-", stdin=n("I can't promise January"))
+        self.ok("note", i, "-", stdin=n("we can meet on the sixth"))
+
+    def test_one_bad_file_hides_nothing_else(self):
+        self.start()
+        a = self.one()
+        b = self.one("Second", talk=TALK[:3] + [("Sam Ortiz", 23, "I'll send the contract on Thursday")], facts=[])
+        for text in ("", "{", "[]", '{"id": "x"}'):
+            with open(os.path.join(self.d, "calls", b + ".json"), "w") as f:
+                f.write(text)
+            code, o, e = self.run_("deals")
+            self.assertEqual(code, 0)
+            self.assertIn("Hartley", o)
+            self.assertIn("damaged", e)
+        self.assertIn("problems", self.ok("check"))
+        self.assertIn(a, self.ok("list"))
+
+    def test_a_write_cut_short(self):
+        self.start()
+        self.one()
+        self.ok("deal", "Hartley", "amount=100")
+        p = os.path.join(self.d, "deals.jsonl")
+        with open(p, "a") as f:
+            f.write('{"at": "2026-12-22", "deal": "hartley-fl')
+        self.ok("deal", "Hartley", "amount=200")
+        self.assertIn("$200", self.ok("deals"))
+        self.ok("forget", "Hartley", "--deal", "--yes")
+        self.assertEqual(read(p), "")
+
+    def test_notes_from_an_older_version(self):
+        self.start()
+        i = self.one()
+        p = os.path.join(self.d, "notes", i + ".json")
+        n = json.loads(read(p))
+        del n["suggest"], n["moments"]
+        C.save(p, n)
+        for c in (["deals"], ["deal", "Hartley"], ["moments"], ["check"], ["view"], ["said"], ["coach"], ["export", "deals"]):
+            self.ok(*c)
+
+    def test_two_sessions_at_once(self):
+        self.start()
+        run = lambda *a: subprocess.Popen([sys.executable, os.path.join(ROOT, "scripts", "calls.py"), "--dir", self.d, *a], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        P = [run("deal", f"Deal {k}", f"amount={k + 1}") for k in range(8)] + [run("add", self.put(f"call {k} 2026-12-0{k + 1}.vtt", vtt(TALK[:2] + [("Sam Ortiz", 30, f"This is number {k} of them")]).encode())) for k in range(6)]
+        for p in P:
+            _, e = p.communicate()
+            self.assertEqual(p.returncode, 0, e)
+        self.assertIn("8 open deals, $36", self.ok("deals"))
+        self.assertIn("6 calls", self.ok("list"))
+        self.assertNotIn(".lock", os.listdir(self.d))
+
+    def test_a_lock_left_behind(self):
+        self.start()
+        p = os.path.join(self.d, ".lock")
+        open(p, "w").close()
+        os.utime(p, (time.time() - 999,) * 2)
+        self.ok("deal", "X", "amount=1")
+
+    def test_amounts_that_read_two_ways(self):
+        self.start()
+        for v, n in (("41k", "$41,000"), ("$1,250.50", "$1,250.50"), ("1.2m", "$1,200,000"), ("12'500", "$12,500"), ("41000.00", "$41,000")):
+            self.ok("deal", "X", "amount=" + v)
+            self.assertIn(n, self.ok("deals"), v)
+        for v in ("41.000", "1.234,50", "1,5", "-3", "lots", "4 or 5", "1e9"):
+            self.assertIn("isn't an amount", self.no("deal", "X", "amount=" + v))
+
+    def test_a_colleague_added_later(self):
+        self.start()
+        self.one(talk=TALK + [("Nina Walsh", 40, "We have approved the budget of forty-one thousand on your side I think.")], facts=[{"field": "money", "value": "41k", "quote": "approved the budget of forty-one thousand"}])
+        self.assertNotIn("only we said this", self.ok("deal", "Hartley"))
+        self.assertIn("1 call", self.ok("config", "team", "-", stdin='[{"name": "Sam Ortiz", "email": "sam@acme.example"}, {"name": "Nina Walsh"}]'))
+        self.assertIn("only we said this", self.ok("deal", "Hartley"))
+
+    def test_a_buyer_with_a_colleagues_first_name(self):
+        self.start()
+        o = self.ok("add", "-", "--at", "2026-12-21", stdin="Sam Ortiz: Hello Sam, good to meet you.\nSam: Likewise, thanks for the time.")
+        self.assertIn("Sam (them, a guess)", o)
+        self.assertIn("Sam (us, a guess)", self.ok("add", "-", "--at", "2026-12-20", stdin="Sam: Hello Lee, good to meet you.\nLee: Likewise, thanks for the time."))
+
+    def test_the_same_call_from_two_recorders(self):
+        self.start()
+        self.one(note=None)
+        o = self.ok("add", "-", "--title", "Zoom", "--at", "2026-12-21", stdin="\n".join(f"{w}: um {x}" for w, _, x in TALK))
+        self.assertIn("LOOKS LIKE THE SAME CALL AS 2026-12-21-hartley", o)
+
+    def test_files_that_fail_do_not_stop_the_rest(self):
+        self.start()
+        a, b, c = self.put("a 2026-12-01.vtt", vtt().encode()), self.put("b 2026-12-02.pdf", b"%PDF-1.4"), self.put("c 2026-12-03.docx", docx(shapes.SHAPES["teams docx new"]))
+        code, o, e = self.run_("add", a, b, os.path.join(self.tmp, "none.txt"), c)
+        self.assertEqual(code, 1)
+        self.assertIn("2 to read", o)
+        self.assertIn("PDF", e)
+        self.assertIn("no such file", e)
+
+    def test_evening_calls_stay_on_their_day(self):
+        self.ok("init", "--team", "Sam Ortiz", "--timezone", "America/Los_Angeles")
+        if not C.zone("America/Los_Angeles"):
+            self.skipTest("no time zone data here")
+        self.assertIn("2026-12-21-late", self.ok("add", "-", "--title", "Late", "--at", "2026-12-22T01:30:00Z", stdin=vtt()))
+        C.zone(None)
+
+    def test_erasing_leaves_no_words_behind(self):
+        self.start()
+        i = self.one()
+        self.ok("view")
+        self.ok("cloud", "out", "--slug", "s")
+        self.ok("forget", i, "--yes")
+        left = "".join(read(os.path.join(p, f)) for p, _, F in os.walk(self.d) for f in F if f != "calls.html")
+        self.assertNotIn("four months", left)
+
+    def test_deals_from_a_crm_and_back(self):
+        self.start()
+        self.one()
+        p = self.put("hs.csv", 'Record ID,Deal Name,Deal Stage,Amount,Close Date,Deal owner,Forecast category\n11,Hartley Fleet,Proposal,"41,000",2026-12-30 10:00,Sam Ortiz,Commit\n12,Brava,Closed Won,9000,2026-11-02,Sam Ortiz,\n13,Bad date,Open,41.000,31/12/2026,Sam Ortiz,\n14,,Open,1,,,\n'.encode())
+        code, o, e = self.run_("deals", "--load", p)
+        self.assertIn("2 deals added, 1 changed, 0 as they were", o)
+        self.assertIn("(Bad date), amount left as it was here", o)
+        self.assertIn("it has no name", e)
+        self.assertIn("nothing backs it, and it is due 2026-12-31", self.ok("deals"))
+        self.assertIn("the rep calls it commit", self.ok("deal", "Hartley"))
+        j = self.put("sf.json", json.dumps({"results": [{"id": "11", "properties": {"dealname": "Hartley, renamed", "amount": "42000", "closedate": "1798588800000"}}]}).encode())
+        self.assertIn("0 deals added, 1 changed", self.ok("deals", "--load", j))
+        self.assertIn("0 deals added, 0 changed, 1 as they were", self.ok("deals", "--load", j))
+        R = list(csv.DictReader(io.StringIO(self.ok("export", "deals", "--csv"))))
+        self.assertEqual([(r["link"], r["amount"], r["close"], r["status"]) for r in R], [("11", "42000", "2026-12-30", "open"), ("12", "9000", "2026-11-02", "won"), ("13", "", "2026-12-31", "open")])
+        self.assertEqual(R[1]["warnings"], "")
+        for a, b, want in (("03/04/2026", "03/28/2026", "2026-03-04"), ("03/04/2026", "28/03/2026", "2026-04-03"), ("03/04/2026", "05/04/2026", "")):
+            self.ok("deals", "--load", self.put("d.csv", f"Name,Close Date\nOne,{a}\nTwo,{b}\n".encode()))
+            got = next(r for r in json.loads(self.ok("export", "deals")) if r["name"] == "One")["close"] or ""
+            self.assertEqual(got, want)
+            self.ok("deal", "One", "close=")
+        for w in ("calls", "facts", "topics", "steps", "scores"):
+            self.assertTrue(json.loads(self.ok("export", w)))
+        self.ok("deal", "Brava", "name==HYPERLINK(1)")
+        self.assertIn("'=HYPERLINK(1)", self.ok("export", "deals", "--csv"))
+
+    def test_won_against_lost(self):
+        self.start()
+        self.one()
+        self.assertIn("Nothing to compare", self.ok("coach", "--result"))
+        self.one("B", talk=TALK[:3] + [("Sam Ortiz", 23, "I'll send the contract on Thursday, okay?")], deal="Brava", account="Brava", facts=[])
+        self.ok("deal", "Hartley fleet", "status=won")
+        self.ok("deal", "Brava", "status=lost")
+        o = self.ok("coach", "--result")
+        self.assertIn("A hunch", o)
+        self.assertIn("Who signs, by name: won 1 of 1 deals, lost 0 of 1 deals", o.replace("who signs", "Who signs"))
+
+    def test_the_page_stays_light(self):
+        import page
+        self.start()
+        self.one()
+        was, page.WORDS = page.WORDS, 10
+        try:
+            self.ok("view")
+        finally:
+            page.WORDS = was
+        d = json.loads(re.search(r"window\.CALLS=(.*)</script>", read(os.path.join(self.d, "calls.html")))[1])
+        c = next(iter(d["calls"].values()))
+        self.assertEqual(c["cut"], 3)
+        self.assertTrue({1, 2, 3} >= {t[4] for t in c["turns"]} and c["turns"])
+
+
+if __name__ == "__main__":
+    unittest.main()

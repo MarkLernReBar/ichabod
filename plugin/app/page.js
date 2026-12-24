@@ -26,7 +26,7 @@ buyers(){return['What buyers say','Counted once for each call',D.topics.map(t=>{
 calls(){return['Calls',n1(Object.keys(D.calls).length,'call'),list(Object.keys(D.calls).sort((a,b)=>D.calls[b].on<D.calls[a].on?-1:1))]},
 call(i,l){const c=D.calls[i];if(!c)return P.calls();const n=c.note||{},x=(n.scores||[]);return[c.title,[day(c.on),c.m.minutes+' min',c.deal,c.m.talk!=null&&'we talked '+pc(c.m.talk)+' of the time'].filter(Boolean).join(', '),
  `${n.summary?`<p style="max-width:72ch;margin-top:0">${E(n.summary)}</p>`:'<p class="empty">Not read yet.</p>'}${x.length?`<h2>How it went</h2><dl class="f">${x.map(q=>`<div><dt>${E(D.card[q.key]||q.key)}</dt><dd><b>${['Didn’t','Partly','Did'][q.score]}.</b> ${E(q.why)}${q.quote?cite({...q,call:i}):''}</dd></div>`).join('')}</dl>`:''}
- <h2>What was said</h2>${turns(i).length?'':'<p class="empty">'+(missing[i]||'Fetching the transcript.')+'</p>'}${turns(i).map((t,k)=>`<div class="turn ${t[2]||''}${k+1==l?' on':''}" id="l${k+1}"><small>${t[0]||k+1}</small><b>${E(t[1])}</b><p>${E(t[3])}</p></div>`).join('')}`]}};
+ <h2>What was said</h2>${c.cut?`<p class="dim">Only the parts that are quoted, to keep this page light. Ask Claude for the rest of its ${c.cut} lines.</p>`:turns(i).length?'':'<p class="empty">'+(missing[i]||'Fetching the transcript.')+'</p>'}${turns(i).map((t,k)=>`<div class="turn ${t[2]||''}${(t[4]||k+1)==l?' on':''}" id="l${t[4]||k+1}"><small>${t[0]||t[4]||k+1}</small><b>${E(t[1])}</b><p>${E(t[3])}</p></div>`).join('')}`]}};
 function list(L){return L.map(i=>{const c=D.calls[i];return c?`<div class="row"><p><a class="t" href="#call--${U(i)}">${E(c.title)}</a><br><span class="dim">${day(c.on)}${c.deal?', '+E(c.deal):''}</span></p><p>${E((c.note||{}).summary||'Not read yet')}</p><p class="num dim">${c.m.minutes} min</p></div>`:''}).join('')||'<p class="empty">No calls yet.</p>'}
 
 const PAGES=[['deals','Deals'],['coaching','Coaching'],['buyers','What buyers say'],['calls','Calls']];
@@ -113,6 +113,7 @@ document.addEventListener('submit',async e=>{
   if(f.dataset.deal){
     const d=by[f.dataset.deal].deal,set={};
     v.amount=v.amount.replace(/[^\d.,-]/g,'').replace(/,(?=\d{3}(\D|$))/g,'');
+    if(/^\d{1,3}\.\d{3}$/.test(v.amount))return say('Write the amount like 41000.');
     if(v.amount&&!(Number(v.amount)>=0&&Number(v.amount)<1e13))return say('That amount isn’t a number.');
     v.amount=v.amount===''?null:Number(v.amount);
     for(const k in v){const x=v[k]===''?null:v[k];if(x!==(d[k]??(k=='status'?'open':null)))set[k]=x}
@@ -121,7 +122,7 @@ document.addEventListener('submit',async e=>{
     if(await send({kind:'deal',deal:d.id,set}))say('Saved. Risks and forecast catch up the next time Claude opens this.');
     b.disabled=false;
   }else{
-    if(v.text.trim().split(/\s+/).length<8)return say('That is too short to be a transcript.');
+    if(v.text.trim().split(/\s+/).length<8&&v.text.trim().length<60)return say('That is too short to be a transcript.');
     if(new Blob([JSON.stringify(v.text)]).size>230000)return say('That is too long for this page. Give the file to Claude instead.');
     b.disabled=true;
     if(await send({kind:'call',title:v.title.trim(),at:v.at,text:v.text})){f.reset();say('Added. In Claude, say “read my new calls”.')}

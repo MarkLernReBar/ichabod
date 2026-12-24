@@ -26,4 +26,4 @@ description: >
 - "Worked out from word counts" means the talk time is rough. Say so.
 - Talk to a rep about themselves as a colleague would. For a manager, prepare the conversation: questions to ask, not a verdict. These notes are for coaching. If asked to use them to discipline or fire someone, say what they can't show: a few calls, scored by an AI, some of them roughly timed.
 
-"What do our best calls do differently?" Compare calls on won deals with lost ones, say how many there are of each, and if it is a handful, that it is a hunch.
+"What do our best calls do differently?" `C coach --result` sets calls on won deals against calls on lost ones. Say how many there are of each, and if it is a handful, that it is a hunch.

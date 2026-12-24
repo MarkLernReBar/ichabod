@@ -3,6 +3,7 @@ The page itself is in app/. The live page uses the same files and gets the same 
 import json, os
 from datetime import timedelta
 
+WORDS = 6 * 1024 * 1024  # of transcript in the one-file page. Past that, older calls keep only the lines that are quoted
 APP = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app")
 
 
@@ -21,14 +22,24 @@ def gather(C, b, days, words=True):
             s = C.state(b, d)
             of[d["id"]] = dict(s, bucket=C.bucket(b, s))
     used = {x["call"] for s in of.values() for x in s["facts"].values()} | {c for s in of.values() for c in s["calls"]}
-    calls = {}
-    for i, c in b.calls.items():
+    cited = {}
+    for n in b.notes.values():
+        cited.setdefault(n["call"], set()).update(x["line"] for k in C.PARTS for x in n[k] if x.get("line"))
+    calls, left = {}, WORDS
+    for i, c in sorted(b.calls.items(), key=lambda x: x[1]["start"], reverse=True):
         if C.ids_day(c) >= since or i in used:
             n = b.notes.get(i) or {}
             S = C.sides(c)
             calls[i] = {"title": c["title"], "on": C.ids_day(c), "m": C.measure(c), "people": c["people"], "note": n, "deal": b.deals.get(n.get("deal"), {}).get("name")}
             if words:
-                calls[i]["turns"] = [[C.clock(x["t"]), x["who"], S.get(x["who"]), x["text"]] for x in c["turns"]]
+                T = [[C.clock(x["t"]), x["who"], S.get(x["who"]), x["text"], k] for k, x in enumerate(c["turns"], 1)]
+                size = sum(len(x[3]) + 40 for x in T)
+                if size > left:
+                    near = {k + j for k in cited.get(i, ()) for j in range(-2, 3)}
+                    T, calls[i]["cut"] = [x for x in T if x[4] in near], len(T)
+                else:
+                    left -= size
+                calls[i]["turns"] = T
             else:
                 calls[i]["rev"] = c["mark"] + str([S.get(p) for p in sorted(S)])
     now = C.coach(b, C.today() - timedelta(30), None)
@@ -55,6 +66,7 @@ def write(C, b, out, days):
         if old not in h:
             raise C.Oops("app/index.html has changed shape: " + old)
         h = h.replace(old, new)
-    with open(out, "w", encoding="utf-8", newline="\n") as f:
+    with open(out + ".tmp", "w", encoding="utf-8", newline="\n") as f:
         f.write(h)
+    C.swap(out)
     return len(h.encode())

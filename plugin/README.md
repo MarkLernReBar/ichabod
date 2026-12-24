@@ -4,9 +4,10 @@ Your sales calls, read closely. Free, and it lives in Claude.
 
 Ichabod reads the transcripts your recorder already makes and tells you which deals are real, what nobody has asked, and one thing to do better next time.
 
-- **Any recorder.** Claude's meeting notes, Zoom, Fathom, Granola, Fireflies, Otter, Teams, Google Meet, Gong, or pasted text.
-- **Every claim has a receipt.** Each point carries the exact words, and a script checks that they were really said. If they weren't, it isn't saved.
+- **The recorder you have.** Zoom, Fathom, Granola, Fireflies, Otter, tl;dv, Teams, Google Meet, Gong, Claude's own meeting notes, or pasted text. Captions, Word, CSV, JSON or plain text.
+- **Every claim has a receipt.** Each fact, worry and next step carries the exact words, and a script checks that they were really said, by whom, and that no "not" was left out. If they weren't said, it isn't saved.
 - **The buyer said it, or you did.** It keeps the two apart. A forecast built on what your own reps said is a hope.
+- **Works beside your CRM.** Deals come in from any CRM as JSON or CSV, and what buyers said goes back out the same way, matched by the CRM's own id.
 - **Coaching from your own calls**, against your earlier ones, not an industry average.
 
 To install it: `/plugin marketplace add MarkLernReBar/ichabod`, then `/plugin install ichabod@ichabod`.
@@ -23,8 +24,8 @@ It doesn't record, dial, send email sequences or run while nobody has asked it t
 
 This is a free beta. Be as skeptical of it as it is of your forecast.
 
-- **Tested:** the scripts on Linux, Mac and Windows; made-up calls as captions, JSON and plain text, laid out the way the common recorders do it; 300 hour-long calls in one folder; four new-user trials where Claude started from nothing, including garbled text, a transcript with instructions hidden in it and a request to erase a customer.
-- **Not proven yet:** calls from a real sales team over a real quarter, a live connection to each recorder, and a team sharing one page. How well it reads a call depends on Claude, so check the quotes before you act on something that matters. They are one tap away.
+- **Tested:** the scripts on Linux, Mac and Windows; one made-up call in 22 layouts, taken from what each recorder documents or exports, and 8,800 damaged versions of them; 1,500 hour-long calls in one folder; fourteen commands writing to one folder at once; seven new-user trials, three of them on this version, where Claude started from nothing, including garbled text, a transcript with instructions hidden in it and a request to erase a customer.
+- **Not proven yet:** calls from a real sales team over a real quarter, a live connection to each recorder, and a team sharing one page. How well it reads a call depends on Claude, so check the quotes before you act on something that matters. The script proves the words were said, not that Claude understood them. They are one tap away.
 
 Found something wrong? [Open an issue](https://github.com/MarkLernReBar/ichabod/issues). Leave real customer names and transcripts out of it.
 

@@ -16,12 +16,14 @@ description: >
 - A promise that was kept: `C done hartley contract`, `--on 2026-12-18` if it wasn't today.
 - The buyer named a ceiling ("under thirty five"), not a price? That isn't the amount. Ask what you will quote.
 
-First see that the numbers are fresh. If a CRM is connected, bring amounts, stages and close dates from it. If calls are waiting (`C list --unread`), read them first or say how many aren't in.
+First see that the numbers are fresh. If a CRM is connected, bring amounts, stages and close dates from it: save its answer to a file and `C deals --load <file>` (JSON or CSV). It matches by the CRM's id, then by exact name, never removes a deal, and lists the rows it couldn't use. If calls are waiting (`C list --unread`), read them first or say how many aren't in.
 
 **Three kinds of knowing**, and keep them apart when you talk: the buyer said it; only we said it; nobody has said it. "Only we said this" is where deals die: say so.
 
 For one deal, give: where it stands in a sentence, the one or two things most likely to lose it, with the words, and **what to ask on the next call**, written as a question the user could say out loud. Then stop.
 
 For all of them, name the ones that need something this week and what that is. The rest get one line together.
+
+**To another system.** `C export deals` (or `calls`, `facts`, `topics`, `steps`, `scores`), with `--csv` for a spreadsheet. Each row carries the CRM's id as `link` or `deal_link`, so what buyers said can be written back to the right deal: show the user what will change in their CRM and get a yes first. An empty cell means nobody has said, so set the import to skip blanks, or it wipes what the CRM knows.
 
 A warning is a reason to look, not a verdict. If the user knows better, take it and record what changed.

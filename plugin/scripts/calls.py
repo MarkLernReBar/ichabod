@@ -5,13 +5,13 @@ A folder of text files: calls.json (your team, what to look for), calls/ (one tr
 notes/ (what was made of each call, every claim tied to a line of it) and deals.jsonl (deals, change by change).
 The folder can live in the database of a private Claude page instead: see cloud.py.
 Python 3.8+, standard library only. It opens no network connection."""
-import argparse, collections, hashlib, json, os, re, statistics, sys, unicodedata
+import argparse, collections, contextlib, csv, hashlib, io, json, os, re, shutil, statistics, sys, time, unicodedata
 from datetime import date, datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import transcripts
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 FIELDS = {
     "pain": "What is wrong today, in their words",
     "impact": "What it costs them, or what fixing it is worth",
@@ -23,6 +23,7 @@ FIELDS = {
     "champion": "Who pushes for it inside when you are not there",
     "rivals": "What else they are looking at, including doing nothing",
 }
+PARTS = ("facts", "topics", "next_steps", "scores", "moments", "suggest")
 SCORECARD = {
     "agenda": "Agreed at the start what the call was for",
     "problem": "Got the buyer to describe the problem in their own words",
@@ -38,6 +39,7 @@ TRACKERS = {
     "delay": ["next quarter", "next year", "not a priority", "circle back", "on hold", "push it", "pushed back"],
 }
 TOPICS = ("objection", "rival", "request", "praise", "price", "risk")
+FREE = {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "icloud.com", "me.com", "aol.com", "proton.me", "gmx.de"}
 KINDS = ("discovery", "demo", "proposal", "negotiation", "check-in", "renewal", "internal", "other")
 
 
@@ -45,9 +47,24 @@ class Oops(Exception):
     pass
 
 
+ZONE = None  # where the team is, so that an evening call isn't filed under tomorrow
+
+
+def zone(name):
+    global ZONE
+    ZONE = None
+    if name:
+        try:
+            from zoneinfo import ZoneInfo
+            ZONE = ZoneInfo(name)
+        except Exception:  # Python 3.8, or Windows without the time zone data: the machine's own clock is used
+            return False
+    return True
+
+
 def today():
     s = os.environ.get("CALLS_TODAY")
-    return date.fromisoformat(s) if s else date.today()
+    return date.fromisoformat(s) if s else datetime.now(ZONE).date()
 
 
 def day(s):
@@ -80,7 +97,66 @@ def save(p, x):
     with open(p + ".tmp", "w", encoding="utf-8", newline="\n") as f:
         json.dump(x, f, ensure_ascii=False, indent=1)
         f.write("\n")
-    os.replace(p + ".tmp", p)
+    swap(p)
+
+
+def swap(p):
+    """Put the finished file in place. Windows refuses for a moment while something else is reading it."""
+    for n in range(8):
+        try:
+            return os.replace(p + ".tmp", p)
+        except PermissionError:
+            if n == 7:
+                raise
+            time.sleep(.05 * 2 ** n)
+
+
+class Lock:
+    """One writer at a time in a folder. A lock left behind by something that died is ignored after two minutes."""
+    def __init__(self, root):
+        self.p, self.mine = os.path.join(root, ".lock"), False
+
+    def __enter__(self):
+        if not os.path.isdir(os.path.dirname(self.p) or "."):
+            return self
+        end = time.time() + 30
+        while True:
+            try:
+                os.close(os.open(self.p, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                self.mine = True
+                return self
+            except (FileExistsError, PermissionError):
+                try:
+                    if time.time() - os.path.getmtime(self.p) > 120:
+                        os.remove(self.p)
+                        continue
+                except OSError:
+                    pass
+                if time.time() > end:
+                    raise Oops("something else is working in this folder. Try again in a minute")
+                time.sleep(.05)
+
+    def __exit__(self, *_):
+        if self.mine:
+            try:
+                os.remove(self.p)
+            except OSError:
+                pass
+
+
+def deal_lines(text, warn=True):
+    """The changes in deals.jsonl, without any line that was cut short."""
+    for i, l in enumerate(text.splitlines(), 1):
+        if l.strip():
+            try:
+                e = json.loads(l)
+                if isinstance(e["deal"], str) and isinstance(e["at"], str) and isinstance(e["set"], dict):
+                    yield l, e
+                    continue
+            except (ValueError, KeyError, TypeError):
+                pass
+            if warn:
+                print(f"note: deals.jsonl line {i} is damaged and was left out", file=sys.stderr)
 
 
 def slug(s):
@@ -98,7 +174,10 @@ def many(n, w):
 
 
 def norm(s):
-    s = unicodedata.normalize("NFKC", str(s)).lower().replace("’", "'").replace("‘", "'")
+    s = str(s)
+    if not s.isascii():
+        s = re.sub(f"([{transcripts.CJK}])", r" \1 ", unicodedata.normalize("NFKC", s)).replace("’", "'").replace("‘", "'")
+    s = s.lower()
     return " ".join(re.findall(r"[\w$€£%']+", s.replace("'", "")))
 
 
@@ -117,39 +196,50 @@ def money(v, cur):
 
 class Book:
     def __init__(self, root):
-        self.root = root
+        self.root, self.bad = root, []
         self.cfg = load(os.path.join(root, "calls.json"))
         if self.cfg is None:
             raise Oops("no calls folder here. Start one with: init")
+        if not isinstance(self.cfg, dict) or not isinstance(self.cfg.get("team"), list) or not all(isinstance(m, dict) and m.get("name") for m in self.cfg["team"]):
+            raise Oops('calls.json has no usable team in it. It needs "team": [{"name": "Sam Ortiz", "email": "sam@acme.com"}]')
+        self.cfg.setdefault("name", "Our calls")
+        zone(self.cfg.get("timezone"))
         self.fields = self.cfg.get("fields") or FIELDS
         self.card = self.cfg.get("scorecard") or SCORECARD
         self.cur = self.cfg.get("currency", "USD")
         self.calls = self._dir("calls")
         self.notes = self._dir("notes")
+        for n in self.notes.values():
+            for k in PARTS:
+                n[k] = n.get(k) or []
         self.gone = set(load(os.path.join(root, "forgotten.json"), []))
         self.deals, self.past = {}, collections.defaultdict(list)
         p = os.path.join(root, "deals.jsonl")
         if os.path.exists(p):
-            with open(p, encoding="utf-8") as f:
-                for i, l in enumerate(f, 1):
-                    if not l.strip():
-                        continue
-                    try:
-                        e = json.loads(l)
-                    except ValueError:
-                        raise Oops(f"deals.jsonl line {i} is damaged")
-                    if mark("deal " + e["deal"]) in self.gone:
-                        continue
-                    d = self.deals.setdefault(e["deal"], {"id": e["deal"], "made": e["at"]})
-                    for k, v in e["set"].items():
-                        self.past[e["deal"]].append((e["at"], k, d.get(k), v))
-                        d[k] = v
+            with open(p, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            for _, e in deal_lines(text):
+                if mark("deal " + e["deal"]) in self.gone:
+                    continue
+                d = self.deals.setdefault(e["deal"], {"id": e["deal"], "made": e["at"]})
+                for k, v in e["set"].items():
+                    self.past[e["deal"]].append((e["at"], k, d.get(k), v))
+                    d[k] = v
+            for d in self.deals.values():
+                d.setdefault("name", d["id"])
 
     def _dir(self, n):
         p, out = os.path.join(self.root, n), {}
         for f in sorted(os.listdir(p)) if os.path.isdir(p) else []:
             if f.endswith(".json"):
-                out[f[:-5]] = load(os.path.join(p, f))
+                try:
+                    x = load(os.path.join(p, f))
+                    if n == "calls" and not (x["id"] == f[:-5] and x["turns"] and x["people"] and x["start"]) or n == "notes" and not isinstance(x, dict):
+                        raise Oops("it isn't what it should be")
+                    out[f[:-5]] = x
+                except (Oops, KeyError, TypeError, UnicodeDecodeError) as e:  # one bad file must not hide the rest
+                    self.bad.append(f"{n}/{f}")
+                    print(f"note: {n}/{f} is damaged and was left out ({e})", file=sys.stderr)
         return out
 
     def set_deal(self, i, ch):
@@ -157,8 +247,13 @@ class Book:
         ch = {k: v for k, v in ch.items() if cur.get(k) != v}
         if ch or i not in self.deals:
             at = datetime.now(timezone.utc).isoformat(timespec="seconds") if not os.environ.get("CALLS_TODAY") else today().isoformat()
-            with open(os.path.join(self.root, "deals.jsonl"), "a", encoding="utf-8", newline="\n") as f:
-                f.write(json.dumps({"at": at, "deal": i, "set": ch}, ensure_ascii=False) + "\n")
+            p, cut = os.path.join(self.root, "deals.jsonl"), False
+            if os.path.exists(p) and os.path.getsize(p):
+                with open(p, "rb") as f:
+                    f.seek(-1, 2)
+                    cut = f.read(1) != b"\n"  # the last writer was stopped halfway
+            with open(p, "a", encoding="utf-8", newline="\n") as f:
+                f.write("\n" * cut + json.dumps({"at": at, "deal": i, "set": ch}, ensure_ascii=False) + "\n")
             d = self.deals.setdefault(i, {"id": i, "made": at})
             for k, v in ch.items():
                 self.past[i].append((at, k, d.get(k), v))
@@ -186,43 +281,87 @@ class Book:
         if q in self.deals:
             return self.deals[q]
         k = norm(q)
-        hit = [d for d in self.deals.values() if norm(d.get("name", "")) == k] or [d for d in self.deals.values() if k in norm(f"{d.get('name', '')} {d.get('account', '')}")]
+        hit = [d for d in self.deals.values() if norm(d["name"]) == k] or [d for d in self.deals.values() if k in norm(f"{d.get('name', '')} {d.get('account', '')}")]
         if len(hit) == 1:
             return hit[0]
         raise Oops(f"no deal matches '{q}'" if not hit else f"'{q}' matches {len(hit)} deals: " + ", ".join(d["name"] for d in hit[:8]))
 
     def side(self, p):
+        """Which side somebody is on, and whether that rests on no more than a first name."""
         if p.get("side"):
-            return p["side"]
+            return p["side"], bool(p.get("guessed"))
         e, n = (p.get("email") or "").lower(), norm(p["name"])
         for m in self.cfg["team"]:
-            if (e and e == (m.get("email") or "").lower()) or n == norm(m["name"]) or (" " not in n and n == norm(m["name"]).split(" ")[0]):
-                return "us"
+            if (e and e == (m.get("email") or "").lower()) or n == norm(m["name"]):
+                return "us", False
         if e and e.split("@")[-1] in [d.lower() for d in self.cfg.get("domains", [])]:
-            return "us"
-        return "them" if e and self.cfg.get("domains") else None
+            return "us", False
+        if e and self.cfg.get("domains"):
+            return "them", False
+        if " " not in n and any(n == norm(m["name"]).split(" ")[0] for m in self.cfg["team"]):
+            return "us", True
+        return None, False
 
     def fix_sides(self, c):
         for p in c["people"]:
-            p["side"] = self.side(p)
+            p["side"], guess = self.side(p)
+            p.pop("guessed", None)
+            if guess:
+                p["guessed"] = True
+        full = {norm(p["name"]).split(" ")[0] for p in c["people"] if p["side"] == "us" and not p.get("guessed")}
+        for p in c["people"]:  # Sam Ortiz is here already, so the other Sam is somebody else
+            if p.get("guessed") and p["side"] == "us" and norm(p["name"]) in full:
+                p["side"] = None
+                p.pop("guessed")
         # one stranger or more facing someone we know: they are the other side
         if any(p["side"] == "us" for p in c["people"]):
             for p in c["people"]:
-                if not p["side"] and not re.match(r"(speaker|unknown|participant|user)\b", p["name"], re.I):
+                if not p["side"] and not re.match(r"(speaker|unknown|participant|user|conferencerecords)\b", p["name"], re.I):
                     p["side"], p["guessed"] = "them", True
         return c
 
 
+def resettle(b, c):
+    """The call and its note again, after a side or a name changed."""
+    save(os.path.join(b.root, "calls", c["id"] + ".json"), c)
+    n = b.notes.get(c["id"])
+    if n:  # a note carries who said each thing
+        S = sides(c)
+        for part in PARTS:
+            for x in n[part]:
+                if x.get("line"):
+                    x["who_said"] = c["turns"][x["line"] - 1]["who"]
+                    x["side"] = S.get(x["who_said"])
+        save(os.path.join(b.root, "notes", c["id"] + ".json"), n)
+
+
 def ids_day(c):
-    return (c.get("start") or "")[:10]
+    """The day of a call where the team is."""
+    s = c.get("start") or ""
+    if ZONE and len(s) > 19 and "T00:00:00" not in s:
+        try:
+            return datetime.fromisoformat(s).astimezone(ZONE).date().isoformat()
+        except ValueError:
+            pass
+    return s[:10]
 
 
 def sides(c):
     return {p["name"]: p.get("side") for p in c["people"]}
 
 
+MEASURED = {}
+
+
 def measure(c):
     """Who talked, for how long, and who asked. None where the transcript can't say."""
+    k = c["id"], c["mark"], tuple((p["name"], p.get("side")) for p in c["people"])
+    if k not in MEASURED:
+        MEASURED[k] = work_out(c)
+    return MEASURED[k]
+
+
+def work_out(c):
     S, T = sides(c), c["turns"]
     by = collections.Counter()
     for x in T:
@@ -230,13 +369,13 @@ def measure(c):
     tot = sum(by.values()) or 1
     us = sum(v for k, v in by.items() if S.get(k) == "us")
     known = sum(v for k, v in by.items() if S.get(k))
-    q = any("?" in x["text"] for x in T)
+    q = any(re.search("[?？؟]", x["text"]) for x in T)
     ask = collections.Counter()
     for x in T:
-        ask[S.get(x["who"])] += len(re.findall(r"\?+", x["text"]))
+        ask[S.get(x["who"])] += len(re.findall("[?？؟]+", x["text"]))
     best, run, who, words = 0, 0, None, 0
     for x in T:  # "right", "mm-hm" doesn't end a monologue
-        if x["who"] != who and len(x["text"].split()) > 3:
+        if x["who"] != who and transcripts.words(x["text"]) > 3:
             run, who = 0, x["who"]
         if x["who"] == who and S.get(who) == "us":
             run += x["d"]
@@ -261,7 +400,7 @@ def locate(c, quote):
             k += 1
             if T[k]["who"] == x["who"]:
                 text += " " + J[k]
-            elif len(T[k]["text"].split()) > 3:
+            elif transcripts.words(T[k]["text"]) > 3:
                 break
         pos = 0
         for n, p in enumerate(parts):
@@ -271,6 +410,33 @@ def locate(c, quote):
             pos = at + len(p)
         else:
             return i + 1, x
+    return None
+
+
+NOT = set("not never no cant cannot dont doesnt didnt wont wouldnt couldnt shouldnt isnt arent wasnt werent havent hasnt hadnt aint nobody nothing without unless neither nor hardly".split())
+
+
+def turned(c, quote, line):
+    """The word a quote leaves out that turns its meaning round: "promise January" from "I can't promise January"."""
+    who = c["turns"][line - 1]["who"]
+    W, k = [], 0  # every word this person says from here on, with the clause it is in
+    for x in c["turns"][line - 1:line + 7]:
+        if x["who"] == who:
+            for q in re.split(r"[.!?;:,]+(?:\s|$)|\s[-–—]\s", x["text"]):
+                W += [(w, k) for w in norm(q).split()]
+                k += 1
+    at, last = 0, None
+    for p in [norm(p).split() for p in re.split(r"\.\.\.|…", str(quote))]:
+        if not p:
+            continue
+        i = next((i for i in range(at, len(W) - len(p) + 1) if [w for w, _ in W[i:i + len(p)]] == p), None)
+        if i is None:
+            return None
+        before = W[last:i] if last is not None else [x for x in W[max(0, i - 3):i] if x[1] == W[i][1]]
+        for w, _ in before:
+            if w in NOT:
+                return w
+        at = last = i + len(p)
     return None
 
 
@@ -295,6 +461,10 @@ def check_note(b, c, n):
             l, t = nearest(c, q)
             bad.append(f"{where}: nobody said \"{q[:90]}\". Closest is line {l}, {t['who']}: \"{t['text'][:160]}\"")
             return
+        w = turned(c, q, hit[0])
+        if w:
+            bad.append(f"{where}: \"{q[:90]}\" leaves out a word that turns it round (\"{w}\"). Quote it with that word. Line {hit[0]}: \"{hit[1]['text'][:200]}\"")
+            return
         x["line"], x["who_said"], x["side"], x["t"] = hit[0], hit[1]["who"], S.get(hit[1]["who"]), hit[1]["t"]
 
     if not isinstance(n, dict):
@@ -306,7 +476,7 @@ def check_note(b, c, n):
         bad.append("summary: missing")
     if n.get("kind") not in KINDS:
         bad.append("kind: one of " + ", ".join(KINDS))
-    for part in ("facts", "topics", "next_steps", "scores", "moments", "suggest"):
+    for part in PARTS:
         n[part] = n.get(part) or []
         if not isinstance(n[part], list) or not all(isinstance(x, dict) for x in n[part]):
             raise Oops(f"{part} is a list of objects")
@@ -399,6 +569,9 @@ def state(b, d):
 
     def risk(level, what, ev=None):
         R.append({"level": level, "what": what, **({"quote": ev["quote"], "who": ev["who_said"], "call": ev["call"], "line": ev["line"]} if ev else {})})
+    if OPEN(d) and not C:
+        soon = d.get("close") and (date.fromisoformat(d["close"]) - now).days <= 21
+        risk(2 if soon else 1, "No call has been read for it, so nothing backs it" + (f", and it is due {d['close']}" if soon else ""))
     if OPEN(d) and C:
         q = (now - date.fromisoformat(touched)).days if touched else None
         if q is not None and q > b.cfg.get("quiet_days", 14):
@@ -433,7 +606,7 @@ def state(b, d):
         for k in ("close", "amount"):  # the buyer's words against what the deal says
             x, v = hint.get(k), d.get(k)
             if x and v is not None and re.sub(r"[^\d.-]", "", str(x["to"])) != str(v):
-                late = k == "close" and str(x["to"]) > str(v)
+                late = k == "close" and str(x["to"])[:7] > str(v)[:7]  # "January" is any day in January
                 if k == "amount" or late:
                     risk(2 if late else 1, f"The buyer's words point to {x['to']}, but the deal says {v}", x)
         for x in C[-1][1]["topics"]:
@@ -516,6 +689,7 @@ def coach(b, since, until, only=None):
     return R
 
 
+MEASURES = {"talk": "Share of the talking", "monologue": "Longest stretch without a pause, average", "per_hour": "Questions asked an hour"}
 mean = lambda L: statistics.mean(L) if L else None
 
 
@@ -530,44 +704,22 @@ def cmd_init(a, _):
         team.append({"name": m[1], "email": m[2]} if m else {"name": t})
     if not team:
         raise Oops("who is on your side? --team 'Sam Ortiz <sam@acme.com>', once for each person")
-    free = {"gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "proton.me"}
     doms = sorted({t["email"].split("@")[-1].lower() for t in team if t.get("email")} | {d.lower().lstrip("@") for d in a.domain or []})
-    save(p, {"name": a.name, "currency": a.currency, "team": team, "domains": [d for d in doms if d not in free], "quiet_days": 14, "fields": FIELDS, "scorecard": SCORECARD, "trackers": TRACKERS})
+    save(p, {"name": a.name, "currency": a.currency, "team": team, "domains": [d for d in doms if d not in FREE], "quiet_days": 14, **({"timezone": a.timezone} if a.timezone else {}), "fields": FIELDS, "scorecard": SCORECARD, "trackers": TRACKERS})
+    if a.timezone and not zone(a.timezone):
+        print(f"note: this machine doesn't know the time zone '{a.timezone}', so days follow its own clock here", file=sys.stderr)
     print(f"Started {a.name} in {os.path.abspath(a.dir)}. Next: add transcripts.")
-
-
-def date_in(name):
-    """The day in a file's name: 2026-12-21, 20261221, 21 dec, Dec 21 2026. Without a year, the last one there was."""
-    MON = "jan feb mar apr may jun jul aug sep oct nov dec".split()
-    word = r"(?<![a-z])(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)(?:uary|ruary|ch|il|e|y|ust|t|tember|ober|ember)?(?![a-z])"
-    day_, year = r"(?<!\d)(\d{1,2})(?:st|nd|rd|th)?(?!\d)", r"(?:[ ,._-]*(20\d\d))?"
-    s = name.lower()
-    try:
-        m = re.search(r"(20\d\d)[-_.]?(\d\d)[-_.]?(\d\d)", s)
-        if m:
-            return date(*map(int, m.groups())).isoformat()
-        m = re.search(day_ + r"[ ._-]*" + word + year, s)
-        d, mon, y = m.groups() if m else (None, None, None)
-        if not m:
-            m = re.search(word + r"[ ._-]*" + day_ + year, s)
-            mon, d, y = m.groups() if m else (None, None, None)
-        if not m:
-            return None
-        got = date(int(y or today().year), MON.index(mon) + 1, int(d))
-        return (got if y or got <= today() else got.replace(year=got.year - 1)).isoformat()
-    except ValueError:
-        return None
 
 
 def add(b, raw, base="", title=None, at=None, source=None, people=(), again=False, instead=None):
     """Files one transcript: (its id, is it new?)."""
-    c = transcripts.parse(raw, title)
+    c = transcripts.join(raw if isinstance(raw, list) else [raw], title)
     c["title"] = c["title"] or base or "Call"
     if at:
         d = transcripts.when(at) or datetime.combine(day(at), datetime.min.time(), timezone.utc)
         c["start"] = d.isoformat()
     if not c["start"]:
-        c["start"] = date_in(base)
+        c["start"] = transcripts.date_in(base, today())
     if not c["start"]:
         raise ValueError("when was this call? Add --at 2026-01-31. Nothing was saved for it")
     for p in people:
@@ -599,6 +751,17 @@ def add(b, raw, base="", title=None, at=None, source=None, people=(), again=Fals
     return i, True
 
 
+def twin(b, c):
+    """The same talk, already here from another recorder."""
+    bits = lambda x: {" ".join(w[i:i + 4]) for w in [norm(" ".join(t["text"] for t in x["turns"])).split()] for i in range(len(w) - 3)}
+    near = [o for o in b.calls.values() if o["id"] != c["id"] and ids_day(o) == ids_day(c)]
+    mine = bits(c) if near else set()
+    for o in near:
+        his = bits(o)
+        if len(mine & his) > .3 * max(1, min(len(mine), len(his))) and min(len(mine), len(his)) > 20:
+            return o["id"]
+
+
 def describe(b, i):
     c = b.calls[i]
     m = measure(c)
@@ -606,6 +769,11 @@ def describe(b, i):
     if any(not p.get("side") for p in c["people"]):
         who = next(p["name"] for p in c["people"] if not p.get("side"))
         print(f"  say who is who: who {i} '{who}' 'Their Name' us|them")
+    if any(norm(p["name"]) == "me" for p in c["people"]):
+        print(f"  'Me' is whoever recorded it. Ask who if you don't know, then: who {i} Me 'Their Name' us")
+    o = twin(b, c)
+    if o:
+        print(f"  LOOKS LIKE THE SAME CALL AS {o}, from another recorder. Counting it twice would mislead: keep the better one and forget the other")
     if len({x["who"] for x in c["turns"]}) == 1:
         print(f"  ONLY ONE VOICE. If two people talk in it, write it as 'Name: words', one line a turn, without changing a word, then: add <file> --replace {i}")
 
@@ -613,22 +781,39 @@ def describe(b, i):
 def cmd_add(a, b):
     done = []
     instead = b.call(a.replace) if a.replace else None
-    if instead and len(a.files) > 1:
+    if instead and len(a.files) > 1 and not a.join:
         raise Oops("--replace takes one file")
     if instead:
         a.at, a.title = a.at or instead["start"], a.title or instead["title"]
+    read, wrong = [], []
     for f in a.files:
-        if f != "-" and not os.path.exists(f):
-            raise Oops(f"no such file: {f}")
-        if f == "-":
-            raw = sys.stdin.read()
-        else:
-            with open(f, encoding="utf-8", errors="replace") as h:
-                raw = h.read()
         try:
-            i, new = add(b, raw, "" if f == "-" else os.path.splitext(os.path.basename(f))[0], a.title, a.at, a.source, a.person or [], a.again, instead and instead["id"])
-        except ValueError as e:
-            raise Oops(f"{f}: {e}")
+            if f == "-":
+                raw = sys.stdin.read()
+            else:
+                with open(f, "rb") as h:
+                    raw = transcripts.decode(h.read())
+            read.append((f, "" if f == "-" else os.path.splitext(os.path.basename(f))[0], raw))
+        except FileNotFoundError:
+            wrong.append(f"no such file: {f}")
+        except (OSError, ValueError) as e:
+            wrong.append(f"{f}: {e}")
+    if a.join:
+        if wrong:
+            raise Oops("nothing was saved. " + "; ".join(wrong))
+        read = [(read[0][0], read[0][1], [r for _, _, r in read])]
+    else:
+        read = [(f, base, r) for f, base, raw in read for r in transcripts.several(raw)]
+    if len(read) > 1 and (a.source or a.title and len(a.files) == 1):
+        raise Oops(f"--{'source' if a.source else 'title'} is for one call, and there are {len(read)} here. Leave it out, or add them one by one")
+    if instead and len(read) > 1:
+        raise Oops("--replace takes one call")
+    for f, base, raw in read:
+        try:
+            i, new = add(b, raw, base, a.title, a.at, a.source, a.person or [], a.again, instead and instead["id"])
+        except (ValueError, Oops) as e:  # the others still go in
+            wrong.append(f"{f}: {e}")
+            continue
         if not new:
             print(f"already have it: {i}")
             continue
@@ -636,6 +821,8 @@ def cmd_add(a, b):
         describe(b, i)
     if done:
         print(f"{len(done)} to read: " + ", ".join(done))
+    if wrong:
+        raise Oops("\n  ".join(wrong))
 
 
 def cmd_who(a, b):
@@ -658,18 +845,9 @@ def cmd_who(a, b):
             c["people"].remove(old)
         p["name"] = new
         if not a.side:
-            p["side"] = p.get("side") or b.side(p)
+            p["side"] = p.get("side") or b.side(p)[0]
     b.fix_sides(c)
-    save(os.path.join(b.root, "calls", c["id"] + ".json"), c)
-    n = b.notes.get(c["id"])
-    if n:  # a note carries who said each thing
-        S = sides(c)
-        for part in ("facts", "topics", "next_steps", "scores", "moments", "suggest"):
-            for x in n[part]:
-                if x.get("line"):
-                    x["who_said"] = c["turns"][x["line"] - 1]["who"]
-                    x["side"] = S.get(x["who_said"])
-        save(os.path.join(b.root, "notes", c["id"] + ".json"), n)
+    resettle(b, c)
     print(", ".join(f"{q['name']} ({q.get('side') or '?'})" for q in c["people"]))
 
 
@@ -724,8 +902,8 @@ def cmd_note(a, b):
         n["deal"] = d["id"]
     save(os.path.join(b.root, "notes", c["id"] + ".json"), n)
     b.notes[c["id"]] = n
-    k = sum(len(n[p]) for p in ("facts", "topics", "next_steps", "scores", "moments", "suggest"))
-    print(f"Saved. {k} points, each checked against the transcript.{said}")
+    k = sum(bool(x.get("quote")) for p in ("facts", "topics", "next_steps", "scores", "moments", "suggest") for x in n[p])
+    print(f"Saved. {many(k, 'quote')} checked against the transcript.{said}")
     ours = [x["field"] for x in n["facts"] if x["side"] != "them"]
     if ours:
         print("Only we said this, the buyer didn't: " + ", ".join(ours))
@@ -743,10 +921,11 @@ def deal_value(k, v):
         raise Oops(f"a deal has no '{k}'. It has name, account, stage, amount, currency, close, owner, status, call, touched and link")
     v = "" if v is None else str(v)
     if k == "amount" and v:
-        try:
-            v = float(re.sub(r"[,$€£ ]", "", v))
-        except ValueError:
-            raise Oops(f"'{v}' isn't an amount")
+        m = re.fullmatch(r"[^\d.,-]*(\d{1,3}(?:[,' ]\d{3})+|\d+(?=\D|$))(\.\d{1,2}|\.\d{4,}|(?<=\d{4})\.\d{3})?\s*([km]?)[^\d.,]*", v.strip().lower().replace("\u00a0", " "))
+        if not m:  # 41.000 is forty-one in one country and forty-one thousand in the next
+            raise Oops(f"'{v}' isn't an amount that reads one way only. Write it like 41000 or 41000.50")
+        v = float(re.sub(r"[,' ]", "", m[1]) + (m[2] or "")) * {"": 1, "k": 1e3, "m": 1e6}[m[3]]
+        v = round(v, 2)
         if not 0 <= v < 1e13:
             raise Oops(f"'{v}' isn't an amount")
         v = int(v) if v.is_integer() else v
@@ -765,6 +944,7 @@ def cmd_deal(a, b):
     ch = {}
     for kv in a.set or []:
         k, _, v = kv.partition("=")
+        k = "call" if k == "forecast" else k
         ch[k] = deal_value(k, v)
     try:
         d = b.deal(a.deal)
@@ -777,6 +957,7 @@ def cmd_deal(a, b):
     if ch:
         if ch.get("status") in ("won", "lost") and "close" not in ch and (d.get("close") or "9") > str(today()):
             ch["close"] = str(today())  # the forecast counts it in the period it closed
+            print(f"Counted as closed today. If it was another day: deal '{d['name']}' close=2026-01-31", file=sys.stderr)
         got = b.set_deal(d["id"], ch)
         print(f"{d['name']}: " + (", ".join(f"{k} is now {v}" for k, v in got.items()) or "nothing changed"))
         return
@@ -820,7 +1001,112 @@ def cmd_done(a, b):
     print(f"Done: {hit[0][1]['what']}")
 
 
+HEADS = {"name": "name deal dealname opportunity opportunityname title", "account": "account accountname company companyname customer associatedcompany", "stage": "stage stagename dealstage", "amount": "amount value dealvalue amountincompanycurrency", "currency": "currency currencycode currencyisocode dealcurrencycode",
+         "close": "close closedate expectedclosedate closes", "owner": "owner ownername dealowner opportunityowner", "status": "status dealstatus", "call": "call forecast forecastcategory forecastcategoryname", "link": "link id dealid opportunityid recordid url"}
+
+
+def load_deals(b, path):
+    """Deals from a CRM's answer or export, all at once. Matched by link, then by exact name. Nothing is ever removed."""
+    with open(path, "rb") as f:
+        text = transcripts.decode(f.read())
+    try:
+        x = json.loads(text)
+        while isinstance(x, dict):
+            x = next((v for v in x.values() if isinstance(v, list)), None) or [x]
+        rows = [dict(r, **r["properties"]) if isinstance(r, dict) and isinstance(r.get("properties"), dict) else r for r in x or []]
+    except ValueError:
+        head = text.split("\n", 1)[0]
+        rows = list(csv.DictReader(io.StringIO(text), delimiter=max(",;\t", key=head.count)))
+    H = {h: k for k, v in HEADS.items() for h in v.split()}
+    # 03/04/2026 is March in one country and April in the next: the rest of the column says which
+    D = [tuple(map(int, m.groups())) for r in rows if isinstance(r, dict) for h, v in r.items() if H.get(re.sub(r"[^a-z]", "", str(h).lower())) == "close" for m in [re.match(r"(\d{1,2})[/.](\d{1,2})[/.](\d{4})\b", str(v or ""))] if m]
+    order = {(True, False): (1, 0), (False, True): (0, 1)}.get((any(x[0] > 12 for x in D), any(x[1] > 12 for x in D)))
+    new, changed, same, bad, odd = 0, 0, 0, [], []
+    for n, row in enumerate(rows, 1):
+        got = {}
+        try:
+            if not isinstance(row, dict):
+                raise Oops("not a deal")
+            for h, v in row.items():
+                k = H.get(re.sub(r"[^a-z]", "", str(h).lower()))
+                if k and v not in (None, "") and k not in got and not isinstance(v, (dict, list)):
+                    got[k] = str(v).strip()
+            if not got.get("name"):
+                raise Oops("it has no name")
+            st = re.sub(r"[^a-z]", "", (got.get("status") or "") + " " + (got.get("stage") or "").lower())
+            got["status"] = "won" if re.search(r"closedwon|^won", st) else "lost" if re.search(r"closedlost|^lost", st) else "open"
+            if "call" in got:
+                got["call"] = {"commit": "commit", "closed": "commit", "bestcase": "likely", "likely": "likely", "pipeline": "maybe", "maybe": "maybe"}.get(re.sub(r"[^a-z]", "", got["call"].lower()), "")
+            if re.fullmatch(r"\d{12,13}", got.get("close", "")):  # HubSpot writes days in milliseconds
+                got["close"] = datetime.fromtimestamp(int(got["close"]) / 1000, timezone.utc).date().isoformat()
+            m = re.match(r"(\d{1,2})[/.](\d{1,2})[/.](\d{4})\b", got.get("close", ""))
+            if m and order:
+                got["close"] = f"{m[3]}-{int(m[order[0] + 1]):02}-{int(m[order[1] + 1]):02}"
+            ch = {}
+            for k, v in got.items():
+                try:
+                    ch[k] = deal_value(k, v)
+                except Oops as e:
+                    if k == "name":
+                        raise
+                    odd.append(f"{n} ({got['name'][:60]}), {k} left as it was here: {e}")
+            if ch.get("status") != "open" and "close" not in ch:
+                ch["close"] = str(today())
+            hit = [d for d in b.deals.values() if ch.get("link") and d.get("link") == ch["link"]] or [d for d in b.deals.values() if norm(d["name"]) == norm(ch["name"]) and not (d.get("link") and ch.get("link"))]
+            if len(hit) > 1:
+                raise Oops(f"{len(hit)} deals here have this name")
+            if hit:
+                if b.set_deal(hit[0]["id"], ch):
+                    changed += 1
+                else:
+                    same += 1
+            elif mark("deal " + slug(ch["name"])) in b.gone:
+                raise Oops("it was erased here, so it stays out")
+            else:
+                b.new_deal(ch.pop("name"), **ch)
+                new += 1
+        except Oops as e:
+            bad.append(f"{n} ({str(got.get('name') or 'no name')[:60]}): {e}")
+    print(f"{many(new, 'deal')} added, {changed} changed, {same} as they were")
+    if odd:
+        print("Look at these with the user:\n  " + "\n  ".join(odd))
+    if bad:
+        raise Oops(f"{len(bad)} left out:\n  " + "\n  ".join(bad))
+
+
+def cmd_export(a, b):
+    """Rows for another system: a CRM, a spreadsheet, a database."""
+    R = []
+    of = lambda n: (b.deals.get(n.get("deal")) or {})
+    if a.what == "deals":
+        for d in b.deals.values():
+            s = state(b, d)
+            R.append({**{k: d.get(k) for k in ("id", "link", "name", "account", "stage", "amount", "currency", "close", "owner", "status", "call")}, "currency": d.get("currency") or b.cur, "backing": BUCKETS[bucket(b, s)] if OPEN(d) else None, "last_call": s["last"], "next_step": s["next"], "warnings": "; ".join(r["what"] for r in s["risks"]), **{f: (s["facts"].get(f) or {}).get("value") if f in s["said"] else None for f in b.fields}})
+    elif a.what == "calls":
+        for i, c in b.calls.items():
+            m, n = measure(c), b.notes.get(i) or {}
+            R.append({"id": i, "source": c.get("source"), "title": c["title"], "date": ids_day(c), "minutes": m["minutes"], "owner": m["owner"], "talk": m["talk"], "deal": of(n).get("name"), "deal_link": of(n).get("link"), "kind": n.get("kind"), "summary": n.get("summary"), "people": "; ".join(p["name"] for p in c["people"] if p.get("side") == "them")})
+    else:
+        part = {"facts": "facts", "topics": "topics", "steps": "next_steps", "scores": "scores"}[a.what]
+        for i, n in b.notes.items():
+            for x in n[part] if i in b.calls else []:
+                R.append({"call": i, "date": ids_day(b.calls[i]), "deal": of(n).get("name"), "deal_link": of(n).get("link"), **{k: v for k, v in x.items() if k not in ("t",)}})
+    if a.csv:
+        keys = list(dict.fromkeys(k for x in R for k in x))
+        safe = lambda v: "'" + v if isinstance(v, str) and v[:1] in tuple("=+-@\t") and not re.fullmatch(r"-?\d+(\.\d+)?", v) else v  # a cell must not become a formula
+        o = io.StringIO()
+        w = csv.writer(o, lineterminator="\n")
+        w.writerow(keys)
+        w.writerows([safe(x.get(k)) for k in keys] for x in R)
+        print(o.getvalue(), end="")
+    else:
+        print(json.dumps(R, ensure_ascii=False, indent=1))
+
+
 def cmd_deals(a, b):
+    if a.load:
+        load_deals(b, a.load)
+        return
     L = [state(b, d) for d in b.deals.values() if OPEN(d)]
     if a.owner:
         L = [s for s in L if norm(a.owner) in norm(s["deal"].get("owner") or "")]
@@ -857,7 +1143,39 @@ def cmd_forecast(a, b):
         print("No open deal closes in this period.")
 
 
+def by_result(b):
+    """Calls on deals that were won, against calls on deals that were lost."""
+    G = {"won": [], "lost": []}
+    for i, n in b.notes.items():
+        r = b.deals.get(n.get("deal"), {}).get("status")
+        if r in G and i in b.calls and n["kind"] != "internal":
+            G[r].append((measure(b.calls[i]), n))
+    D = {r: len({n["deal"] for _, n in L}) for r, L in G.items()}
+    print("; ".join(f"{r}: {many(len(L), 'call')} on {many(D[r], 'deal')}" for r, L in G.items()))
+    if not all(G.values()):
+        print("Nothing to compare yet: it takes calls on deals that were won and on deals that were lost.")
+        return
+    if min(D.values()) < 5:
+        print("A hunch, not a finding: too few deals.")
+    for k, h in MEASURES.items():
+        v = {r: mean([m[k] for m, _ in L if m[k] is not None]) for r, L in G.items()}
+        if None not in v.values():
+            print(f"  {h}: " + ", ".join(f"{r} {('%.0f%%' % (x * 100)) if k == 'talk' else clock(x) if k == 'monologue' else '%.0f' % x}" for r, x in v.items()))
+    print("  Calls ending with a dated next step: " + ", ".join(f"{r} {sum(any(x.get('due') for x in n['next_steps']) for _, n in L)} of {len(L)}" for r, L in G.items()))
+    for k, h in b.card.items():
+        v = {r: [x["score"] / 2 for _, n in L for x in n["scores"] if x["key"] == k] for r, L in G.items()}
+        if all(v.values()):
+            print(f"  {h}: " + ", ".join(f"{r} {mean(x):.0%} ({many(len(x), 'call')})" for r, x in v.items()))
+    for f, h in b.fields.items():
+        v = {r: len({n["deal"] for _, n in L if any(x["field"] == f and x["side"] == "them" for x in n["facts"])}) for r, L in G.items()}
+        if any(v.values()):
+            print(f"  The buyer told us: {h.lower()}: " + ", ".join(f"{r} {x} of {D[r]} deals" for r, x in v.items()))
+
+
 def cmd_coach(a, b):
+    if a.result:
+        by_result(b)
+        return
     days = a.days
     since = today() - timedelta(days)
     now, old = coach(b, since, None), coach(b, since - timedelta(days), since - timedelta(1))
@@ -869,7 +1187,7 @@ def cmd_coach(a, b):
     if a.who and not who:
         raise Oops(f"no calls led by '{a.who}' in the last {days} days. There are: " + ", ".join(now))
     fmt = {"talk": lambda v: f"{v:.0%}", "monologue": lambda v: clock(v), "per_hour": lambda v: f"{v:.0f}"}
-    name = {"talk": "Share of the talking", "monologue": "Longest stretch without a pause, average", "per_hour": "Questions asked an hour"}
+    name = MEASURES
     for w in who:
         r, o = now[w], old.get(w)
         print(f"{w}: {len(r['calls'])} call{'s' * (len(r['calls']) != 1)} in {days} days" + (". Too few to call anything a pattern" if len(r["calls"]) < 3 else ""))
@@ -956,12 +1274,13 @@ def cmd_forget(a, b):
         d = b.deal(a.call)
         ids = [c["id"] for c, _ in deal_calls(b, d["id"])]
         if not a.yes:
-            raise Oops(f"this erases the deal {d['name']} and its {many(len(ids), 'call')} for good: {', '.join(ids) or 'none'}. Add --yes")
+            raise Oops(f"this erases the deal {d['name']} and {many(len(ids), 'call')} for good{': ' * bool(ids)}{', '.join(ids)}. Add --yes")
     else:
         d, ids = None, [b.call(a.call)["id"]]
         if not a.yes:
             raise Oops(f"this erases {ids[0]} and its note for good. Add --yes")
     left = None if d else b.deals.get((b.notes.get(ids[0]) or {}).get("deal"))
+    near = [c["id"] for c, _ in deal_calls(b, left["id"]) if c["id"] != ids[0]] if left else []
     for i in ids:
         c = b.calls[i]
         b.gone |= {mark(x) for x in (i, c["mark"], c.get("source")) if x}
@@ -973,7 +1292,9 @@ def cmd_forget(a, b):
     if d:
         drop_deals(b.root, b.gone)
     print("Erased " + ", ".join(([f"the deal {d['name']}"] if d else []) + ids) + ". The recording, and any file it came from, are still wherever they were.")
-    if left and OPEN(left):
+    if near:
+        print("Notes on other calls may repeat what this one told you. Check each, and write it again if so: " + ", ".join(near))
+    if left:
         print(f"The deal {left['name']} is still here. To erase it and all its calls as well: forget '{left['name']}' --deal --yes")
     if os.path.exists(os.path.join(b.root, ".cloud.json")):
         print("It is still on the live page until you send this up: cloud out")
@@ -983,19 +1304,27 @@ def drop_deals(root, gone):
     """Take erased deals out of the file itself, not only out of sight."""
     p = os.path.join(root, "deals.jsonl")
     if os.path.exists(p):
-        with open(p, encoding="utf-8") as f:
-            L = [l for l in f if l.strip() and mark("deal " + json.loads(l)["deal"]) not in gone]
-        with open(p + ".tmp", "w", encoding="utf-8", newline="\n") as f:
-            f.writelines(L)
-        os.replace(p + ".tmp", p)
+        with open(p, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        keep = "".join(l + "\n" for l, e in deal_lines(text, warn=False) if mark("deal " + e["deal"]) not in gone)
+        if keep != text:
+            with open(p + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+                f.write(keep)
+            swap(p)
 
 
 def erase(b, i):
-    """The call, its note, and any page made earlier that still shows it."""
-    for p in (os.path.join("notes", i + ".json"), os.path.join("calls", i + ".json"), "calls.html"):
+    """The call, its note, and whatever was made from them here: a page, a paste, files waiting to go up."""
+    src = str((b.calls.get(i) or {}).get("source") or "")
+    L = [os.path.join("notes", i + ".json"), os.path.join("calls", i + ".json"), "calls.html"]
+    L += [x + ".tmp" for x in L] + ["deals.jsonl.tmp"]
+    if src.startswith("page:"):
+        L.append(os.path.join("from-page", re.sub(r"[^\w-]", "", src[5:]) + ".txt"))
+    for p in L:
         p = os.path.join(b.root, p)
         if os.path.exists(p):
             os.remove(p)
+    shutil.rmtree(os.path.join(b.root, "out"), ignore_errors=True)
     b.calls.pop(i, None)
     b.notes.pop(i, None)
 
@@ -1005,15 +1334,33 @@ def cmd_config(a, b):
     if not k:
         print(json.dumps(p, ensure_ascii=False, indent=1))
         return
-    if k not in ("name", "currency", "team", "domains", "quiet_days", "fields", "scorecard", "trackers"):
-        raise Oops("settings are name, currency, team, domains, quiet_days, fields, scorecard and trackers")
-    v = json.loads(sys.stdin.read() if a.value == "-" else a.value) if k not in ("name", "currency") else a.value
+    if k not in ("name", "currency", "team", "domains", "quiet_days", "fields", "scorecard", "trackers", "timezone"):
+        raise Oops("settings are name, currency, timezone, team, domains, quiet_days, fields, scorecard and trackers")
+    v = json.loads(sys.stdin.read() if a.value == "-" else a.value) if k not in ("name", "currency", "timezone") else a.value
     kind = {"team": list, "domains": list, "quiet_days": int}.get(k, dict if k in ("fields", "scorecard", "trackers") else str)
     if not isinstance(v, kind) or not v or k == "team" and not all(isinstance(x, dict) and x.get("name") for x in v) or k == "trackers" and not all(isinstance(x, list) for x in v.values()):
         raise Oops(f"{k} should look like: " + json.dumps(p.get(k), ensure_ascii=False)[:200])
+    if k == "timezone" and not zone(v):
+        print(f"note: this machine doesn't know the time zone '{v}', so days follow its own clock here", file=sys.stderr)
+    if k == "team":  # a colleague's address says which domain is ours
+        free = {m["email"].split("@")[-1].lower() for m in v if m.get("email")} - FREE
+        p["domains"] = sorted(set(p.get("domains") or []) | free)
     p[k] = v
     save(os.path.join(b.root, "calls.json"), p)
     print(f"{k} saved.")
+    if k in ("team", "domains"):  # calls already here may have taken a colleague for a buyer
+        n = 0
+        for c in b.calls.values():
+            was = [p.get("side") for p in c["people"]]
+            for q in c["people"]:
+                if q.get("guessed") or not q.get("side") or b.side(dict(q, side=None)) == ("us", False):
+                    q["side"] = None
+            b.fix_sides(c)
+            if [q.get("side") for q in c["people"]] != was:
+                n += 1
+                resettle(b, c)
+        if n:
+            print(f"Sides changed on {many(n, 'call')}: colleagues are now on ours.")
 
 
 def cmd_check(a, b):
@@ -1022,12 +1369,13 @@ def cmd_check(a, b):
         if i not in b.calls:
             print(f"note without its call: {i}"); bad += 1
             continue
-        for part in ("facts", "topics", "next_steps", "scores", "moments", "suggest"):
+        for part in PARTS:
             for x in n[part]:
                 if x.get("quote") and not locate(b.calls[i], x["quote"]):
                     print(f"{i}: not in the transcript: \"{x['quote']}\""); bad += 1
         if n.get("deal") and n["deal"] not in b.deals:
             print(f"{i}: its deal is missing: {n['deal']}"); bad += 1
+    bad += len(b.bad)
     un = [c["id"] for c in b.calls.values() if any(not p.get("side") for p in c["people"])]
     if un:
         print("People with no side: " + ", ".join(un))
@@ -1038,6 +1386,9 @@ def cmd_view(a, b):
     import page
     out = a.out or os.path.join(b.root, "calls.html")
     n = page.write(sys.modules[__name__], b, out, a.days)
+    old = sum(ids_day(c) < str(today() - timedelta(a.days)) for c in b.calls.values())
+    if old:
+        print(f"{many(old, 'call')} older than {a.days} days may not be on it. For everything: view --days 9999")
     print(f"Wrote {out} ({n // 1024} KB). It holds what customers said: share it only with people who may read the calls.")
 
 
@@ -1057,17 +1408,18 @@ def main(argv=None):
         s.set_defaults(f=f)
         for x, kw in args:
             s.add_argument(*x.split(), **kw)
-    cmd("init", cmd_init, "start a calls folder", ("--name", dict(default="Our calls")), ("--team", dict(action="append", help="'Sam Ortiz <sam@acme.com>', once each")), ("--domain", dict(action="append")), ("--currency", dict(default="USD")))
-    cmd("add", cmd_add, "add transcripts, from any recorder", ("files", dict(nargs="+")), ("--title", {}), ("--at", dict(help="when the call was")), ("--source", dict(help="the recorder's own id, like zoom:123")), ("--again", dict(action="store_true", help="even if it was erased before")), ("--replace", dict(metavar="CALL", help="put this in place of a call that was read badly; it needs a new note")), ("--person", dict(action="append", help="'Dana Reyes <dana@hartley.com>=them'")))
+    cmd("init", cmd_init, "start a calls folder", ("--name", dict(default="Our calls")), ("--team", dict(action="append", help="'Sam Ortiz <sam@acme.com>', once each")), ("--domain", dict(action="append")), ("--currency", dict(default="USD")), ("--timezone", dict(help="where the team is, like America/New_York")))
+    cmd("add", cmd_add, "add transcripts, from any recorder", ("files", dict(nargs="+")), ("--title", {}), ("--at", dict(help="when the call was")), ("--source", dict(help="the recorder's own id, like zoom:123")), ("--again", dict(action="store_true", help="even if it was erased before")), ("--join", dict(action="store_true", help="the files are parts of one call, in order")), ("--replace", dict(metavar="CALL", help="put this in place of a call that was read badly; it needs a new note")), ("--person", dict(action="append", help="'Dana Reyes <dana@hartley.com>=them'")))
     cmd("who", cmd_who, "say who a voice is", ("call", {}), ("name", {}), ("real", dict(nargs="?")), ("side", dict(nargs="?", choices=["us", "them"])))
     cmd("list", cmd_list, "the calls", ("--unread", dict(action="store_true")), ("--limit", dict(type=int, default=40)))
     cmd("read", cmd_read, "a transcript, with line numbers", ("call", {}), ("--from", dict(dest="start", type=int, default=1)), ("--to", dict(dest="end", type=int)))
     cmd("note", cmd_note, "save what a call means; every quote is checked", ("call", {}), ("file", dict(help="JSON, or -")))
     cmd("deal", cmd_deal, "one deal, or change it: deal 'Hartley' amount=41000 close=2026-03-01", ("deal", {}), ("set", dict(nargs="*")), ("--json", dict(action="store_true")))
     cmd("done", cmd_done, "a promised step was done", ("deal", {}), ("what", {}), ("--on", dict(help="the day it was done, if not today")))
-    cmd("deals", cmd_deals, "open deals, the worst first", ("--owner", {}), ("--limit", dict(type=int, default=30)))
+    cmd("export", cmd_export, "rows for another system", ("what", dict(choices=["deals", "calls", "facts", "topics", "steps", "scores"])), ("--csv", dict(action="store_true")))
+    cmd("deals", cmd_deals, "open deals, the worst first", ("--load", dict(metavar="FILE", help="bring in deals from a CRM: JSON or CSV")), ("--owner", {}), ("--limit", dict(type=int, default=30)))
     cmd("forecast", cmd_forecast, "the quarter, by what buyers said", ("--by", dict(help="to this date")))
-    cmd("coach", cmd_coach, "how each person's calls are going", ("who", dict(nargs="?")), ("--days", dict(type=int, default=30)))
+    cmd("coach", cmd_coach, "how each person's calls are going", ("who", dict(nargs="?")), ("--result", dict(action="store_true", help="calls on won deals against calls on lost ones")), ("--days", dict(type=int, default=30)))
     cmd("find", cmd_find, "who said these words", ("words", dict(nargs="+")), ("--any", dict(action="store_true")), ("--side", dict(choices=["us", "them"])), ("--since", {}), ("--limit", dict(type=int, default=30)))
     cmd("said", cmd_said, "what buyers keep bringing up", ("--type", dict(choices=TOPICS)), ("--since", {}), ("--limit", dict(type=int, default=25)))
     cmd("moments", cmd_moments, "the parts worth hearing again", ("tag", dict(nargs="?")))
@@ -1081,8 +1433,9 @@ def main(argv=None):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
         page_was = os.path.exists(os.path.join(a.dir, "calls.html"))
-        a.f(a, None if a.cmd in ("init", "cloud") else Book(a.dir))
-        if page_was and a.cmd in ("add", "who", "note", "deal", "done", "forget", "config"):  # a page that shows old news is worse than none
+        with Lock(a.dir) if a.cmd not in ("list", "read", "find", "said", "moments", "coach", "forecast", "check", "export") else contextlib.nullcontext():
+            a.f(a, None if a.cmd in ("init", "cloud") else Book(a.dir))
+        if page_was and a.cmd in ("add", "who", "note", "deal", "deals", "done", "forget", "config"):  # a page that shows old news is worse than none
             import page
             page.write(sys.modules[__name__], Book(a.dir), os.path.join(a.dir, "calls.html"), 90)
     except (Oops, OSError, json.JSONDecodeError) as e:

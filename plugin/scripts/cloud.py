@@ -94,12 +94,12 @@ def place(root, kind, i):
     return os.path.join(root, kind, i + ".json")
 
 
-def current(root, kind, i):
+def current(C, root, kind, i):
     p = place(root, kind, i)
     if not os.path.exists(p):
         return None
-    with open(p, encoding="utf-8") as f:
-        return f.read() if i == "deals" and kind == "book" else dump(json.load(f))
+    with open(p, encoding="utf-8", errors="replace") as f:
+        return "".join(l + "\n" for l, _ in C.deal_lines(f.read(), warn=False)) if i == "deals" and kind == "book" else dump(json.load(f))
 
 
 def put(C, root, kind, i, s):
@@ -108,7 +108,7 @@ def put(C, root, kind, i, s):
         os.makedirs(root, exist_ok=True)
         with open(p + ".tmp", "w", encoding="utf-8", newline="\n") as f:
             f.write(s)
-        os.replace(p + ".tmp", p)
+        C.swap(p)
     else:
         C.save(p, json.loads(s))
 
@@ -171,18 +171,18 @@ def pull(C, root, files, slug):
         print(f"note: {x} on the page is damaged or only partly read. Left alone")
     os.makedirs(root, exist_ok=True)
     new = {"calls": 0, "notes": 0}
-    gone = set(json.loads(current(root, "book", "forgotten") or "[]")) | set(json.loads(got.get(("book", "forgotten"), "[]")))
+    gone = set(json.loads(current(C, root, "book", "forgotten") or "[]")) | set(json.loads(got.get(("book", "forgotten"), "[]")))
     order = {"book": 0, "calls": 1, "notes": 2}
     for (k, i), s in sorted(got.items(), key=lambda x: (order[x[0][0]], x[0][1])):
         if k != "book" and C.mark(i) in gone:
             continue
         if k == "notes":  # nothing gets in with words nobody said
-            c = current(root, "calls", i)
+            c = current(C, root, "calls", i)
             if c is None or not all(C.locate(json.loads(c), x["quote"]) for q in STEPS for x in json.loads(s)[q] if x.get("quote")):
                 print(f"note: notes/{i} on the page quotes words that aren't in its transcript, or its transcript is missing. Skipped")
                 continue
         name = f"{k}/{i}"
-        mine, last = current(root, k, i), st["docs"].get(name, {}).get("whole")
+        mine, last = current(C, root, k, i), st["docs"].get(name, {}).get("whole")
         theirs = digest(s)
         if mine is None or (digest(mine) != theirs and digest(mine) == last):
             put(C, root, k, i, s)
@@ -194,7 +194,7 @@ def pull(C, root, files, slug):
             if lost:
                 print(f"note: {name} changed in both places. Kept this folder's")
         st["docs"][name]["whole"] = theirs
-        if current(root, k, i) == s:  # what is there now needs no sending
+        if current(C, root, k, i) == s:  # what is there now needs no sending
             for n, p in enumerate(split(s), 1):
                 q = name + (f"--{n}" if n > 1 else "")
                 if q in st["docs"]:
@@ -274,9 +274,9 @@ def push(C, root):
     out = os.path.join(root, "out")
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
-    want = {("book", i): current(root, "book", i) for i in ("settings", "deals", "forgotten")}
+    want = {("book", i): current(C, root, "book", i) for i in ("settings", "deals", "forgotten")}
     for k, have in (("calls", b.calls), ("notes", b.notes)):
-        want.update({(k, i): current(root, k, i) for i in have})
+        want.update({(k, i): current(C, root, k, i) for i in have})
     # last, so that the page never points at something that hasn't arrived
     want["view", "main"] = dump(page.gather(C, b, 365, words=False))
     sets, dels, pend, total, keep = [], [], {}, 0, set()
@@ -314,7 +314,7 @@ def push(C, root):
     st["pending"] = {"sets": {x["path"]: pend[x["path"]] for x, _ in sets}, "dels": [x["path"] for x in dels]}
     C.save(os.path.join(root, ".cloud.json"), st)
     if total > FULL:
-        print(f"WARNING: {total // 2 ** 20} MB of the 100 MB a page can hold. Tell the user, and offer to forget the oldest calls")
+        print(f"WARNING: {total // 2 ** 20} MB of the 100 MB a page can hold. Tell the user before it is full: a connected folder has no limit, or start a new page for the new year and keep this one to look back at. Forgetting calls is only for calls they no longer need")
     print(json.dumps({"slug": st["slug"], "write_files": batches, "then_delete": [dels[i:i + 40] for i in range(0, len(dels), 40)], "next": "when every one of these has succeeded: cloud sent" if sets or dels else "nothing to send"}, ensure_ascii=False, indent=1))
 
 
@@ -331,7 +331,7 @@ def sent(C, root):
             st["inbox"].pop(path[6:], None)
     C.save(os.path.join(root, ".cloud.json"), st)
     shutil.rmtree(os.path.join(root, "out"), ignore_errors=True)
-    print(f"Noted. The page has {C.many(len(p['sets']), 'change')} more" + (f", and {len(p['dels'])} gone" if p["dels"] else ""))
+    print(f"The page is up to date: {C.many(len(p['sets']), 'document')} written" + (f", {len(p['dels'])} removed" if p["dels"] else ""))
 
 
 def run(C, a, _):

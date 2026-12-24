@@ -215,7 +215,7 @@ class Calls(Base):
 
     def test_dates_in_file_names(self):
         for n, d in (("oakmoor discovery 21 dec", "2026-12-21"), ("Dec 24th call", "2025-12-24"), ("GMT20261209-150000", "2026-12-09"), ("march 3 2026", "2026-03-03"), ("31 feb", None), ("Marco 12 vans", None), ("room 7", None)):
-            self.assertEqual(C.date_in(n), d, n)
+            self.assertEqual(transcripts.date_in(n, C.today()), d, n)
 
     def test_a_call_read_badly_can_be_put_right(self):
         self.start()
