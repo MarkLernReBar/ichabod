@@ -361,5 +361,75 @@ class Folder(Base):
         self.assertTrue({1, 2, 3} >= {t[4] for t in c["turns"]} and c["turns"])
 
 
+class RealShapes(Base):
+    """Layouts met in real exports, with made-up words."""
+    def warehouse(self, rows):
+        import csv
+        p = os.path.join(self.tmp, "WAREHOUSE.csv")
+        with open(p, "w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["CONVERSATION_KEY", "DEAL_ID", "DEAL_NAME", "CALL_DATETIME", "TRANSCRIPT", "PARTICIPANTS"])
+            w.writerows(rows)
+        return p
+
+    def test_a_spreadsheet_with_a_call_to_a_row(self):
+        said = lambda a, b: json.dumps([{"speakerId": "1", "topic": "x", "sentences": [{"start": 1000, "end": 4000, "text": a}]}, {"speakerId": "2", "topic": "x", "sentences": [{"start": 5000, "end": 9000, "text": b}]}], indent=1)
+        who = json.dumps([{"name": "Sam Ortiz", "speaker_id": "1", "affiliation": "company", "email_address": "sam@acme.com"}, {"name": "Dana Reyes", "speaker_id": "2", "affiliation": "non_company", "email_address": "dana@hartley.com"}])
+        one = said("How did the pilot go, Dana?", "It went well for us, thanks.")
+        p = self.warehouse([["k1", "d1", "Hartley fleet", "2026-01-12 10:20:30.456 Z", one, who], ["k1", "d2", "Hartley vans", "2026-01-12 10:20:30.456 Z", one, who],
+                            ["k2", "d3", "Orchard", "2026-01-13 10:20:30 Z", said("What would you like to see?", "The price for ten sites, please."), who]])
+        self.run_("init", "--team", "Sam Ortiz <sam@acme.com>")
+        self.run_("add", p)
+        b = C.Book(self.d)
+        self.assertEqual(sorted(b.calls), ["2026-01-12-hartley-fleet", "2026-01-13-orchard"])
+        c = b.calls["2026-01-12-hartley-fleet"]
+        self.assertEqual([(q["name"], q["side"], q.get("guessed")) for q in c["people"]], [("Sam Ortiz", "us", None), ("Dana Reyes", "them", None)])
+        self.assertEqual([(x["who"], x["t"]) for x in c["turns"]], [("Sam Ortiz", 1.0), ("Dana Reyes", 5.0)])
+
+    def test_prose_about_a_transcript_is_not_a_spreadsheet(self):
+        s = "Transcript, date 2026-01-02, title\nSam Ortiz: Hello there, Dana.\nDana Reyes: Hello, Sam.\nSam Ortiz: Shall we start?"
+        self.assertEqual(transcripts.several(s), [s])
+
+    def test_fathom_notes_in_between_were_not_said(self):
+        s = """Pilot review - January 12
+VIEW RECORDING - 12 mins (No highlights): https://fathom.video/share/x
+
+---
+
+0:01 - Sam Ortiz (Acme)
+  Hello both.
+  ACTION ITEM: Send the contract to Dana - WATCH: https://fathom.video/share/x?timestamp=4.9  I will send it over.
+
+0:16 - dana
+  We are happy with that.
+
+0:20 - Sam Ortiz (Acme)
+  Good.
+
+0:25 - dana
+  Thank you.
+"""
+        c = transcripts.parse(s)
+        self.assertEqual([(x["who"], x["text"]) for x in c["turns"]], [("Sam Ortiz", "Hello both. I will send it over."), ("dana", "We are happy with that."), ("Sam Ortiz", "Good."), ("dana", "Thank you.")])
+
+    def test_fathom_as_markdown(self):
+        s = """# **Pilot \\- January 13**
+
+[**VIEW RECORDING \\- 11 mins (No highlights)**](https://fathom.video/share/x)
+
+[@0:00](https://fathom.video/share/x?timestamp=0.6) \\- **Sam Ortiz (acme.com)**
+
+Hello Dana.
+
+**SCREEN SHARING: Sam started sharing \\- [WATCH](https://fathom.video/share/x?timestamp=7)**
+
+[@0:15](https://fathom.video/share/x?timestamp=15) \\- **Dana Reyes (Hartley)**
+
+I can see it.
+"""
+        c = transcripts.parse(s)
+        self.assertEqual([(x["who"], x["t"], x["text"]) for x in c["turns"]], [("Sam Ortiz", 0.0, "Hello Dana."), ("Dana Reyes", 15.0, "I can see it.")])
+
+
 if __name__ == "__main__":
     unittest.main()

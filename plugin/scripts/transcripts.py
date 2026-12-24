@@ -44,7 +44,8 @@ def when(s):
     s = str(s or "").strip()
     if not re.match(r"\d{4}-\d{2}-\d{2}", s):
         return None
-    s = re.sub(r"(\.\d{1,6})\d*", r"\1", s.replace("Z", "+00:00"))
+    s = re.sub(r"\s*(?:Z|UTC)$", "+00:00", s)
+    s = re.sub(r"(\.\d{1,6})\d*", r"\1", re.sub(r"\s+([+-]\d{2}:?\d{2})$", r"\1", s))
     m = re.match(r"(.*\.)(\d{1,5})([+-].*)?$", s)
     if m:
         s = m[1] + m[2].ljust(6, "0") + (m[3] or "")
@@ -92,7 +93,7 @@ def pick(d, keys):
 
 def person(v):
     if isinstance(v, dict):
-        e = pick(v, ("email", "emailAddress", "matched_calendar_invitee_email", "email_address"))
+        e = pick(v, ("email", "emailAddress", "email_address", "matched_calendar_invitee_email"))
         return str(pick(v, ("display_name", "displayName", "name", "label", "id", "source")) or e or ""), e
     return ("" if v is None else str(v)), None
 
@@ -163,11 +164,53 @@ def join(raws, title=None):
     return finish(call)
 
 
+SHEET = {"transcript": "transcript transcripttext calltranscript transcription content text", "title": "title calltitle meetingtitle subject topic callname",
+         "started": "started start starttime calldatetime calldate callstart callstarted date datetime meetingdate createdat timestamp", "participants": "participants parties attendees people invitees",
+         "id": "conversationkey callid conversationid meetingid id recordingid",
+         "deal": "dealname opportunityname opportunity deal", "account": "companyname accountname account company customer customername"}
+
+
+def sheet(s):
+    """The calls in a spreadsheet with one to a row, as a data warehouse or a recorder's bulk export writes them, or None."""
+    head = s.split("\n", 1)[0]
+    d = max(",;\t", key=head.count)
+    H = {h: k for k, v in SHEET.items() for h in v.split()}
+    keys = [H.get(re.sub(r"[^a-z]", "", h.lower())) for h in head.split(d)]
+    if "transcript" not in keys or len({k for k in keys if k}) < 2 or table(s):
+        return None
+    try:
+        csv.field_size_limit(2 ** 31 - 1)
+        rows = list(csv.reader(io.StringIO(s), delimiter=d))[1:]
+    except csv.Error:
+        raise ValueError("this spreadsheet is damaged. Export it again")
+    if not rows or sum(len(r) == len(keys) for r in rows) < .8 * len(rows):  # prose with a comma in its first line
+        return None
+    out = {}
+    for r in rows:
+        c = {}
+        for k, v in zip(keys, r):
+            if k and v.strip() and k not in c:
+                c[k] = v
+        if not c.get("transcript"):
+            continue
+        for k in ("transcript", "participants"):
+            if c.get(k, "").strip()[:1] in ("[", "{"):
+                try:
+                    c[k] = json.loads(c[k])
+                except ValueError:
+                    pass  # said when that call is added, so the others still go in
+        if isinstance(c.get("participants"), str):
+            c["participants"] = [q.strip() for q in re.split(r"[;,\n]", c["participants"]) if q.strip()]
+        c["title"] = c.get("title") or c.get("deal") or c.get("account")  # or every call in the file is called the same
+        out.setdefault(c.get("id") or len(out), c)  # a call on two deals is in there twice
+    return [json.dumps(c, ensure_ascii=False) for c in out.values()] or None
+
+
 def several(raw):
     """The calls in one answer that holds more than one, each as its own text."""
-    s = raw.strip()
+    s = raw.strip().lstrip("\ufeff")
     if s[:1] not in "[{":
-        return [raw]
+        return sheet(s) or [raw]
     try:
         x = json.loads(s)
     except ValueError:
@@ -268,10 +311,10 @@ def rows_of(x):
 
 
 def from_json(data, call):
-    best, meta = [], []
+    best, meta, size = [], [], 0
 
     def walk(x, depth=0):
-        nonlocal best
+        nonlocal best, size
         if depth > 12:
             return
         if isinstance(x, dict):
@@ -280,8 +323,9 @@ def from_json(data, call):
                 walk(v, depth + 1)
         elif isinstance(x, list):
             got = rows_of(x)
-            if sum(len(pick(r, TEXT) or "") for r in got) > sum(len(pick(r, TEXT) or "") for r in best):
-                best = got
+            n = sum(len(pick(r, TEXT) or "") for r in got)
+            if n > size:
+                best, size = got, n
             for v in x:
                 walk(v, depth + 1)
 
@@ -303,7 +347,7 @@ def from_json(data, call):
                 side = None
                 if isinstance(p, dict):
                     a = str(p.get("affiliation") or "").lower()
-                    side = "us" if a == "internal" or p.get("is_external") is False else "them" if a == "external" or p.get("is_external") is True else None
+                    side = "us" if a in ("internal", "company") or p.get("is_external") is False else "them" if a in ("external", "non_company") or p.get("is_external") is True else None
                     for q in ("speakerId", "speaker_id", "id"):
                         if p.get(q) is not None:
                             ids[str(p[q])] = n
@@ -381,13 +425,26 @@ def person_like(s):
 EXTRA = re.compile(r"Transcribed by https?://otter\.ai.*|.{0,60} (?:started|stopped) transcription|Meeting ended after .*|This editable transcript was computer generated.*|View original transcript.*|VIEW RECORDING.*|-{3,}|={3,}", re.I)
 
 
+# what Fathom writes in between, in its own words: nobody on the call said this, though the talk can go on after the link
+ADDED = re.compile(r"^\s*\**[A-Z][A-Z ]{3,30}: .*?-\s*(?:WATCH: \S+|\[WATCH\]\([^)\s]*\))\**")
+# Fathom as Markdown: [@0:15](https://...) - **Dana Reyes (Hartley)**
+MARKDOWN = re.compile(rf"^\s*\[@?({TIME})\]\(\S*\)\s*-\s*\**([^*]{{1,120}}?)\**\s*$")
+
+
 def lines(s, call):
     t, n = rf"[\[(]?({TIME})(?:\s*(?:-->|-|–|to)\s*{TIME})?[\])]?", r"\**\[?([^:\[\]()\n|*]{1,50}?)\]?(?:\s*\([^()\n]{1,60}\))?\**"
     # one line holds both the speaker and the words
     inline = [(rf"^\s*{t}\s*[-–|]?\s*{n}\s*:(?!\d)\s*\**\s*(.*)$", (1, 2, 3)), (rf"^\s*{n}\s*{t}\s*\**\s*:(?!\d)\s*\**\s*(.*)$", (2, 1, 3))]
     # a line that only says who, and when; the words follow
     heads = [(rf"^\s*@?{t}\s*[-–|]?\s*{n}\s*$", (1, 2)), (rf"^\s*{n}\s*[-–|,]?\s*{t}\s*$", (2, 1))]
-    L = [l for l in s.split("\n") if not EXTRA.fullmatch(l.strip())]
+    L = [MARKDOWN.sub(r"\1 - \2", ADDED.sub("", l.replace("\\-", "-"))) for l in s.split("\n")]
+    L = [l for l in L if not EXTRA.fullmatch(l.strip())]
+    low = {}  # "0:16 - dana": some people don't write their name with a capital. Said twice, it is a name
+    for l in L:
+        m = re.match(heads[0][0], l)
+        if m and m[2][0].islower() and re.fullmatch(r"[\w.'-]+(?: [\w.'-]+)?", m[2]):
+            low[m[2]] = low.get(m[2], 0) + 1
+    low = {k for k, v in low.items() if v > 1}
     plain = re.compile(r"^\s*[-*•]?\s*\**([^:\n*]{1,50}?)\**\s*:\s*\**\s*(\S.*)$")
 
     def timed(l):
@@ -397,7 +454,7 @@ def lines(s, call):
                 return secs(m[a])[0], m[b].strip(), m[c]
         for rx, (a, b) in heads:
             m = re.match(rx, l)
-            if m and name_like(m[b]):
+            if m and (name_like(m[b]) or m[b] in low):
                 return secs(m[a])[0], m[b].strip(), ""
     marked = [timed(l) for l in L]
     seen = {}

@@ -866,11 +866,11 @@ def cmd_add(a, b):
         raise Oops(f"--{'source' if a.source else 'title'} is for one call, and there are {len(read)} here. Leave it out, or add them one by one")
     if instead and len(read) > 1:
         raise Oops("--replace takes one call")
-    for f, base, raw in read:
+    for n, (f, base, raw) in enumerate(read, 1):
         try:
             i, new = add(b, raw, base, a.title, a.at, a.source, a.person or [], a.again, instead and instead["id"])
         except (ValueError, Oops) as e:  # the others still go in
-            wrong.append(f"{f}: {e}")
+            wrong.append(f"{f}: {e}" if len(read) == 1 else f"{f}, call {n} of {len(read)}: {e}")
             continue
         if not new:
             print(f"already have it: {i}")
