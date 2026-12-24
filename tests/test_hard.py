@@ -386,6 +386,38 @@ class RealShapes(Base):
         self.assertEqual([(q["name"], q["side"], q.get("guessed")) for q in c["people"]], [("Sam Ortiz", "us", None), ("Dana Reyes", "them", None)])
         self.assertEqual([(x["who"], x["t"]) for x in c["turns"]], [("Sam Ortiz", 1.0), ("Dana Reyes", 5.0)])
 
+    def test_a_call_the_spreadsheet_has_under_several_deals(self):
+        talk = json.dumps([{"speaker": "Sam Ortiz", "text": "How did the pilot go, Dana?", "start": 1}, {"speaker": "Dana Reyes", "text": "Well. We will sign for the fleet, and the vans can wait.", "start": 5}])
+        who = json.dumps([{"name": "Sam Ortiz", "affiliation": "company"}, {"name": "Dana Reyes", "affiliation": "non_company"}])
+        day = "2026-01-12 10:20:30 Z"
+        self.start()
+        self.ok("deal", "Renamed since", "link=d2")
+        self.ok("add", self.warehouse([["k1", "d1", "Hartley fleet", day, talk, who]]))
+        i = "2026-01-12-hartley-fleet"
+        fact = {"field": "timing", "value": "Will sign", "quote": "We will sign for the fleet"}
+        self.assertNotIn("also has this call", self.ok("note", i, "-", stdin=json.dumps({"deal": "Hartley fleet", "kind": "demo", "summary": "x", "facts": [fact]})))
+        both = self.warehouse([["k1", "d1", "Hartley fleet", day, talk, who], ["k1", "d2", "Hartley vans", day, talk, who], ["k3", "d3", "Orchard", day, "", who]])
+        code, o, e = self.run_("add", both)
+        self.assertIn(f"already have it: {i}. The export also has it under Hartley vans", o)
+        self.assertIn('call 2 of 2: "Orchard" has no transcript', e)
+        self.assertIn("the CRM also has", self.ok("check"))
+        self.assertIn("under: Hartley fleet; Hartley vans", self.ok("read", i))
+        o = self.ok("note", i, "-", stdin=json.dumps({"deal": ["Hartley fleet", "Hartley vans"], "kind": "demo", "summary": "x", "facts": [dict(fact, deal="Hartley fleet")]}))
+        self.assertNotIn("CRM also", o)
+        D = {d["link"]: d["name"] for d in json.loads(self.ok("export", "deals"))}
+        self.assertEqual(D, {"d1": "Hartley fleet", "d2": "Renamed since"})  # the CRM's id decides, not the name
+        self.assertNotIn("the CRM also has", self.ok("check"))
+
+    def test_an_erased_deal_leaves_the_calls_that_stay(self):
+        talk = "Sam Ortiz: How did the pilot go?\nDana Reyes: Well, thank you."
+        self.start()
+        p = self.warehouse([["k1", "d1", "Hartley fleet", "2026-01-12", talk, ""], ["k1", "d2", "Quill secret", "2026-01-12", talk, ""]])
+        self.ok("add", p)
+        self.ok("deal", "Quill secret", "link=d2")
+        self.ok("forget", "Quill secret", "--deal", "--yes")
+        self.ok("add", p)
+        self.assertNotIn("Quill", read(os.path.join(self.d, "calls", "2026-01-12-hartley-fleet.json")))
+
     def test_prose_about_a_transcript_is_not_a_spreadsheet(self):
         s = "Transcript, date 2026-01-02, title\nSam Ortiz: Hello there, Dana.\nDana Reyes: Hello, Sam.\nSam Ortiz: Shall we start?"
         self.assertEqual(transcripts.several(s), [s])

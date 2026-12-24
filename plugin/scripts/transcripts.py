@@ -167,7 +167,7 @@ def join(raws, title=None):
 SHEET = {"transcript": "transcript transcripttext calltranscript transcription content text", "title": "title calltitle meetingtitle subject topic callname",
          "started": "started start starttime calldatetime calldate callstart callstarted date datetime meetingdate createdat timestamp", "participants": "participants parties attendees people invitees",
          "id": "conversationkey callid conversationid meetingid id recordingid",
-         "deal": "dealname opportunityname opportunity deal", "account": "companyname accountname account company customer customername"}
+         "deal": "dealname opportunityname opportunity deal", "link": "dealid opportunityid crmid", "account": "companyname accountname account company customer customername"}
 
 
 def sheet(s):
@@ -191,7 +191,7 @@ def sheet(s):
         for k, v in zip(keys, r):
             if k and v.strip() and k not in c:
                 c[k] = v
-        if not c.get("transcript"):
+        if not any(c.values()):
             continue
         for k in ("transcript", "participants"):
             if c.get(k, "").strip()[:1] in ("[", "{"):
@@ -201,8 +201,14 @@ def sheet(s):
                     pass  # said when that call is added, so the others still go in
         if isinstance(c.get("participants"), str):
             c["participants"] = [q.strip() for q in re.split(r"[;,\n]", c["participants"]) if q.strip()]
+        got = c
         c["title"] = c.get("title") or c.get("deal") or c.get("account")  # or every call in the file is called the same
-        out.setdefault(c.get("id") or len(out), c)  # a call on two deals is in there twice
+        c = out.setdefault(c.get("id") or len(out), dict(c, sheet=[]))  # a call on two deals is in there twice
+        d = {"name": got.get("deal"), "link": got.get("link"), "account": got.get("account")}
+        if d["name"] and d not in c["sheet"]:
+            if any(q["name"] == d["name"] for q in c["sheet"]) and d["link"]:  # two deals of one name
+                d["name"] += f" ({d['link']})"
+            c["sheet"].append(d)
     return [json.dumps(c, ensure_ascii=False) for c in out.values()] or None
 
 
@@ -311,6 +317,10 @@ def rows_of(x):
 
 
 def from_json(data, call):
+    if isinstance(data, dict) and isinstance(data.get("sheet"), list):  # a row of ours, see sheet()
+        if not data.get("transcript"):
+            raise ValueError(f"\"{data.get('title') or data.get('id')}\" has no transcript in its row")
+        call["crm"] = [d for d in data["sheet"] if isinstance(d, dict) and d.get("name")]
     best, meta, size = [], [], 0
 
     def walk(x, depth=0):

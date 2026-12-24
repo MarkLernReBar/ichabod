@@ -17,7 +17,7 @@ Fetch the full transcript, not a summary, and save the recorder's answer as it i
 
 `C add file.vtt --title "Hartley: pilot review" --at 2026-12-18 --source fathom:8841 --person "Dana Reyes <dana@hartley.com>=them"`
 
-It reads captions (VTT, SRT), Word files, CSV, plain text in the layouts the common recorders write, and the JSON they return. One answer that holds several calls is filed as several. Not a PDF, a web page or a recording. If one file in a batch fails, the rest still go in and it says which. `--at` is needed when the file has no date: ask or look it up, never guess. Take people from the calendar invite when there is one.
+It reads captions (VTT, SRT), Word files, CSV, plain text in the layouts the common recorders write, and the JSON they return. One answer that holds several calls is filed as several, and so is a spreadsheet with a call to a row, as Gong's data exports write it. When that sheet lists a call under several deals, `C read` shows them all and new deals keep the CRM's id. Not a PDF, a web page or a recording. If one file in a batch fails, the rest still go in and it says which. `--at` is needed when the file has no date: ask or look it up, never guess. Take people from the calendar invite when there is one.
 Leave out internal meetings, interviews and personal calls. A call that was erased is refused, and stays out: don't use `--again` unless the user asks for that call back.
 
 **Check the sides it prints.** Everything rests on who is a buyer and who is one of us. "a guess" means it assumed. Fix with `C who <call> "Speaker 1" "Sam Ortiz" us`.

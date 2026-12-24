@@ -206,6 +206,7 @@ def pull(C, root, files, slug):
         if gone and C.mark(i) not in b.gone:
             C.leave(n, gone)
             C.save(place(root, "notes", i), n)
+    C.scrub(b)
     for i in [i for i in b.calls if C.mark(i) in b.gone]:
         C.erase(b, i)
         print("erased a call that was forgotten elsewhere")
