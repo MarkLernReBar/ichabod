@@ -2479,7 +2479,8 @@ def cmd_today(a, b):
                 print("  " + l)
             if len(L) > n:
                 print(f"  and {len(L) - n} more")
-    line = lambda t: f"{t[1]}: {t[2]['what']}, " + (f"due {t[2]['due']}{hangs(t[2])}{(f". Was that the call on {t[2]['met']}?" if t[2].get('met') else ' LATE' if not t[2].get('hangs') else ', and that day has passed') if t[2]['due'] < now else ' TODAY' if t[2]['due'] == now else ''}" if t[2].get("due") else f"no date{hangs(t[2])}, said {t[2]['on']}") + f". {few(t[2]['quote'], 80)}"
+    past = lambda x: f". Was that the call on {x['met']}?" if x.get("met") else ", and that day has passed" if x.get("hangs") else " LATE"
+    line = lambda t: f"{t[1]}: {t[2]['what']}, " + (f"due {t[2]['due']}{hangs(t[2])}{past(t[2]) if t[2]['due'] < now else ' TODAY' if t[2]['due'] == now else ''}" if t[2].get("due") else f"no date{hangs(t[2])}, said {t[2]['on']}") + f". {few(t[2]['quote'], 80)}"
     order = lambda L: [line(t) for t in sorted(L, key=lambda t: (t[0], big(t[3]), t[1]))]
     show("WE OWE. Done already? done '<deal>' '<what>' --on <day>", order(ours), 40)
     show("THEY OWE", order(theirs))
