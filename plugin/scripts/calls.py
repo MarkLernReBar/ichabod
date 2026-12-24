@@ -968,23 +968,35 @@ def known(C):
     return F
 
 
+MEET = r"(?:demo|meeting|call|session|workshop|walk ?through|check ?in|catch ?up|presentation|kick ?off|chat|visit|review)"
+WHEN = r"(?:(?:on|at|this|next|the|in|for|early|late|same|time|week|month|morning|afternoon|tomorrow|today|again|january|february|march|april|may|june|july|august|september|october|november|december|(?:mon|tues|wednes|thurs|fri|satur|sun)day|\d\w*|am|pm|\w+(?:th|first|second|third)) ?)"
+# a thing to send or do, and no meeting whatever else is in it
+DOING = re.compile(r"(?:we |i |ill |well |will |to )*(?:send|share|write|e ?mail|forward|give|bring|get(?! together| back together| on\b)|prepare|draft|record|add|fix|make|finish|complete|answer|find|explain|update|tell|let|remind|chase|pass|cancel|confirm|check(?! ?in)|build|create|provide|deliver|order(?! form)|sign(?! ?off)|reply|respond|upload|post|copy|attach|put|pay|refund|quote|price|install|configure|test|investigate|research|ask|request|ping|text|message|introduce|look into|work out|figure out|include|remove|change|return|submit|issue|hold)\b")
+
+
 def to_meet(x, C):
-    """Is this step a meeting, and not a thing to send or find out?"""
+    """Is this step plainly a meeting with the buyer: one that names them, or "Demo", or "Call on Thursday"? Only such a one is kept by a later call without a word to anybody."""
     w = norm(x["what"])
-    names = "|".join({re.escape(norm(p["name"]).split(" ")[0]) for c, _ in C for p in c["people"] if p.get("side") == "them"} - {""}) or "them"
-    noun = re.match(r"(\w+ ){0,3}?(demo|meeting|call|session|workshop|walkthrough|checkin|presentation|kickoff)\b(?! (video|notes?|recording|link|deck|script|access|account|environment|plan)\b)", w.replace("check in", "checkin").replace("kick off", "kickoff"))
-    does = re.match(r"(send|share|write|give|bring|get|prepare|record|cancel|put|ask|invite|add|fix|make|confirm|check|draft|finish|call|answer|find|explain|review|update|tell|show|remind|introduce|come|take|chase|pass|follow)\b", w)
-    talk = re.match(r"(?!.*\b(?:internal\w*|with our|between ourselves)\b)(?:(?:a|an|the|our|quick|short|brief|second|third|next|final|another|first|follow ?up|review|intro\w*|discovery|kick ?off|pricing|planning|joint|group|technical|team|video|phone) ){0,4}(?:call|meeting|session|chat|demo|sync|catch ?up|check ?in) (?:with|between|about|to (?:go|run|walk|talk|look|review|discuss|cover|agree|plan|finali[sz]e|close|sign))\b", w)
-    see = re.match(r"(?!.*\b(?:internal\w*|with our|between ourselves)\b)(?:we )?(?:meet(?:ing)?(?! (?:the |our |your |their )?(?:\w+ )?(?:deadlines?|targets?|requirements?|criteria|needs?|demands?|budget|price|cost|date)\b)|touch base|reconnect|regroup|sync up|sync with|catch up|speak (?:with|again))\b", w)
-    return bool(talk or see or noun and not does or re.match(rf"(we )?((call|talk|speak|meet|catch up)( to| with)?( again| back| on| at| in| them| him| her| {names}|$)|(talk|speak|meet|catch up) about (?!.*\binternal|.*\b(?:with|to) (?!them\b|him\b|her\b|(?:{names})\b))|(walk|go) through .*together)", w))
+    names = "|".join({re.escape(n) for c, _ in C for p in c["people"] if p.get("side") == "them" for n in (norm(p["name"]), norm(p["name"]).split(" ")[0]) if n} | {"them", "him", "her"})
+    if any(DOING.match(k) for k in re.split(r"\b(?:to|and|then) (?=(?:send|share|get|give|bring|confirm|show|check|sign|find)\b)", w)) or re.search(r"\b(?:our|my|internal\w*|ourselves|notes?|recording|link|deck|video|slides?|invite)\b", w):
+        return False
+    noun = rf"(?:(?:a|an|the|our|we|have|do|quick|short|brief|second|third|next|final|another|first|follow ?up|pilot|product|intro\w*|discovery|kick ?off|pricing|planning|weekly|video|phone) )*{MEET}"
+    verb = r"(?:we )?(?:call|talk|speak|meet|catch ?up|touch base|reconnect|regroup)"
+    return bool(re.fullmatch(rf"(?:{noun}|{verb})(?: (?:call|meeting|session|demo))? ?{WHEN}*", w) or re.match(rf"(?:{noun}|{verb})(?: (?:call|meeting|session|demo))?(?: {WHEN}*)? ?(?:(?:with|to|for|between us and) )?(?:{names})\b(?! (?:and|s)\b)", w))
 
 
-def perhaps_met(x, C, k):
-    """The day of a later call that this late step may have been, when its words speak of a meeting and can't settle it. We ask, and hold nothing against the deal."""
+def meetish(x):
+    """For the headings in `today`, where nothing hangs on it."""
     w = norm(x["what"])
-    if not re.search(r"\b(?:call|meet|meeting|session|demo|chat|talk|speak|review|visit|workshop|walkthrough|walk|sync|kick ?off|presentation|present|catch ?up|check ?in|follow ?up|intro\w*|go over|go through)\b", w) or re.match(r"(?:send|share|write|give|bring|prepare|draft|record|add|fix|finish|answer|find|explain|update|tell|remind|chase|pass|cancel|confirm|email|forward|call(?! (?:with|to|about|on|at|again|back)\b))\b", w):
+    return not DOING.match(w) and bool(re.match(rf"(?:\w+ ){{0,3}}?(?:{MEET[3:-1]}|meet|talk|speak|zoom|lunch|coffee|dinner|get together)\b", w)) and not w.startswith("review the")
+
+
+def perhaps_done(x, C, k, also=lambda: ()):
+    """The day of a later call that may have seen to this late step, when it isn't plainly a thing to send or do. We ask, and hold nothing against the deal."""
+    if DOING.match(norm(x["what"])):
         return None
-    return next((ids_day(c) for c, _ in C[k + 1:] if ids_day(c) >= str(date.fromisoformat(x["due"]) - timedelta(3))), None)
+    due = date.fromisoformat(x["due"])
+    return next((ids_day(c) for c, _ in C[k + 1:] if ids_day(c) >= str(due - timedelta(3))), None) or next((on for at, on in sorted(also()) if at > (C[k][0].get("start") or "") and str(due) <= on <= str(due + timedelta(3))), None)
 
 
 def elsewhere(b, i):
@@ -1081,7 +1093,7 @@ def look(b, n, c):
     room = 280 if len(P) < 13 else 170
     for p, i, x in P:
         k = Cut(c, x["quote"], x["line"])
-        why = [y for y in k.near if not y.endswith("is near it") or p == "topics" and x.get("handled") or p == "suggest"]  # beside a fact the words themselves are shown
+        why = [y for y in k.near if not (y.endswith("is near it") and (p == "facts" or p == "topics" and not x.get("handled")) or y == "it is a question" and p in ("topics", "next_steps"))]  # beside a fact the words themselves are shown
         if p == "next_steps" and (x["who"] == "us") != (x["side"] == "us"):
             why.insert(0, "their step, but the words are ours: it isn't their promise" if x["who"] == "them" else "our step, in the buyer's words: right if they agreed to it, or we said yes")
         if to_bot(c, x["line"]):
@@ -1142,8 +1154,8 @@ def state(b, d, now=None):
     for k, (c, n) in enumerate(C):
         for x in n["next_steps"]:
             steps.append(dict(x, call=c["id"], on=ids_day(c), late=bool(x.get("due") and x["due"] < str(now) and not x.get("done") and (k == len(C) - 1 or x["who"] == "us") and not kept(C, k, x, also))))
-            if steps[-1]["late"] and not condition(x) and perhaps_met(x, C, k):
-                steps[-1].update(late=False, met=perhaps_met(x, C, k))
+            if steps[-1]["late"] and not condition(x) and perhaps_done(x, C, k, also):
+                steps[-1].update(late=False, met=perhaps_done(x, C, k, also))
             if condition(x):
                 steps[-1].update(hangs=condition(x), passed=steps[-1]["late"], late=False)
     if C:
@@ -1183,7 +1195,7 @@ def state(b, d, now=None):
             if x["late"]:
                 risk(2 if x["who"] == "us" else 1, f"{'We owe' if x['who'] == 'us' else 'They owe'}: {x['what']} (due {x['due']})", x, f"{'We owe' if x['who'] == 'us' else 'They owe'}: {x['what']}", 0)
             elif x.get("met"):
-                risk(1, f"Did this happen on {x['met']}? {x['what']} (due {x['due']})", x, f"Did this happen? {x['what']}", 3)
+                risk(1, f"Seen to by the call on {x['met']}? {x['what']} (due {x['due']})", x, f"Seen to since? {x['what']}", 3)
             elif x.get("passed"):
                 risk(1, f"Never firm, and its day has passed: {x['what']} ({x['due']}{hangs(x)})", x, f"Never firm, and its day has passed: {x['what']}", 0)
         if len(buyers) == 1 and len(C) > 1:
@@ -2466,10 +2478,10 @@ def cmd_today(a, b):
             last, due = x["call"] == s["calls"][-1], x.get("due")
             if x.get("done") or x["who"] == "them" and not last or kept(C, at[x["call"]], x, also) or said_before(C, at[x["call"]], x):
                 continue
-            if due and due > soon and not to_meet(x, C):
+            if due and due > soon and not meetish(x):
                 later.append((due, s["deal"]["name"], x, s))
             else:
-                (meet if due and due >= now and to_meet(x, C) else ours if x["who"] == "us" else theirs).append((due or "9", s["deal"]["name"], x, s))
+                (meet if due and due >= now and meetish(x) else ours if x["who"] == "us" else theirs).append((due or "9", s["deal"]["name"], x, s))
     big = lambda s: -(s["deal"].get("amount") or 0)
 
     def show(head, L, n=8):
@@ -2479,8 +2491,9 @@ def cmd_today(a, b):
                 print("  " + l)
             if len(L) > n:
                 print(f"  and {len(L) - n} more")
-    past = lambda x: f". Was that the call on {x['met']}?" if x.get("met") else ", and that day has passed" if x.get("hangs") else " LATE"
-    line = lambda t: f"{t[1]}: {t[2]['what']}, " + (f"due {t[2]['due']}{hangs(t[2])}{past(t[2]) if t[2]['due'] < now else ' TODAY' if t[2]['due'] == now else ''}" if t[2].get("due") else f"no date{hangs(t[2])}, said {t[2]['on']}") + f". {few(t[2]['quote'], 80)}"
+    past = lambda x: f". Seen to by the call on {x['met']}?" if x.get("met") else ", and that day has passed" if x.get("hangs") else " LATE"
+    stop = lambda t: t if t.endswith("?") else t + "."
+    line = lambda t: stop(f"{t[1]}: {t[2]['what']}, " + (f"due {t[2]['due']}{hangs(t[2])}{past(t[2]) if t[2]['due'] < now else ' TODAY' if t[2]['due'] == now else ''}" if t[2].get("due") else f"no date{hangs(t[2])}, said {t[2]['on']}")) + f" {few(t[2]['quote'], 80)}"
     order = lambda L: [line(t) for t in sorted(L, key=lambda t: (t[0], big(t[3]), t[1]))]
     show("WE OWE. Done already? done '<deal>' '<what>' --on <day>", order(ours), 40)
     show("THEY OWE", order(theirs))

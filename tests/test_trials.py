@@ -98,35 +98,52 @@ class Trials(Base):
 
     def test_they_met_about_the_other_deal(self):
         L = ["Monday?", "Monday is fine.", "Bye."]
-        meet = [{"who": "us", "what": "Talk about the north", "due": "2026-12-21", "quote": "Monday is fine"}, {"who": "us", "what": "Send the plan", "due": "2026-12-21", "quote": "Monday is fine"}]
+        meet = [{"who": "us", "what": "Call with Dana about the north", "due": "2026-12-21", "quote": "Monday is fine"}, {"who": "us", "what": "Send the plan", "due": "2026-12-21", "quote": "Monday is fine"}]
         self.call(L, at="2026-12-18", next_steps=meet)
         self.now("2026-12-24")
         self.assertEqual(sum("We owe" in r for r in self.risks()), 2)
         self.call(["Hi there.", "Hello."], at="2026-12-21", deal="Hartley north")
         self.assertEqual([r for r in self.risks() if "We owe" in r], ["We owe: Send the plan (due 2026-12-21)"])
-        self.assertNotIn("Talk about the north", self.ok("today"))
+        self.assertNotIn("Call with Dana about the north", self.ok("today"))
 
     def test_what_is_a_meeting(self):
-        for w, yes in (("Talk about the north", True), ("Talk about the price with our CFO", False), ("Talk about it internally", False), ("Talk about the plan with them", True)):
+        for w, yes in (("Talk about the north", False), ("Talk about the price with our CFO", False), ("Talk about it internally", False), ("Talk with them about the plan", True)):
             self.assertEqual(C.to_meet({"what": w}, []), yes, w)
 
-    def test_how_people_write_a_meeting(self):
-        for w in ("Call with the owners", "Call with the CFO", "Call to go over the order form", "Follow-up call with Dana", "Review call with Priya", "Meet to go through the questions", "Meet the owners", "Touch base on the contract", "Reconnect with Dana", "Meeting with legal", "Demo for the team", "Second call with their CFO"):
-            self.assertTrue(C.to_meet({"what": w}, []), w)
-        for w in ("Call the reference customer", "Send a demo link", "Meet the deadline for the plan", "Call with our own lawyer", "Send notes from the call", "Review the contract", "Follow up on the invoice"):
-            self.assertFalse(C.to_meet({"what": w}, []), w)
+    MEETINGS = """Call with the owners|Call with the CFO|Call to go over the order form|Follow-up call with Dana|Review call with Priya|Meet to go through the questions|Meet the owners|Touch base on the contract|Reconnect with Dana|Meeting with legal
+        Demo for the team|Second call with their CFO|Zoom with the owners|Hop on Zoom Wednesday|Show the owners the labor tool|Lunch with Dana|Get together again|Discuss the order form with Dana|Dial in with the owners|Join the owners on Wednesday
+        Demo|Call on Thursday|Meeting next Tuesday at 10|Catch up on the 14th|Talk to Dana again|Pilot review with Dana|Walk the board through it|Second demo|Coffee in Leeds|Regroup after the holidays|See the site|Go through pricing together|Order form call|Site visit in January|Walk Dana through pricing|Present to the board|Talk about the north"""
+    PROMISES = """Speak with my boss about the discount|Meet with the CEO about the discount|Call with finance to approve the discount|Check in with legal on the contract|Sync with engineering on the API|Touch base with product on the integration
+        Reconnect the bank feed|Meeting notes to Dana|Meet the go-live date|Catch up on the invoices|Book the training session|Review the contract|Call legal|Talk to our CFO|Speak to Dana's boss|Follow up on the invoice|Call with Dana to send over the contract|Prep call with Dana's team|Meet Dana and the CFO|Go back to finance on the discount"""
+    SENDS = """Send the contract|Send a demo link|Send notes from the call|Bring our engineer to the demo|Get the quote to Dana|Share the deck with Dana|Confirm the call with Dana|Write up the plan|Check the price with finance|Ask our CFO about terms|Email Dana the call recording|Sign the NDA|Reply about SSO"""
+
+    def after_a_call(self, w):
+        """Said on the 8th for the 15th, and there was a call on the 15th: is it kept, asked about or late?"""
+        P = [{"name": SAM, "side": "us"}, {"name": DANA, "side": "them"}, {"name": "Priya Nair", "side": "them"}]
+        x = {"who": "us", "what": w, "due": "2026-12-15", "quote": "", "side": "us"}
+        c = lambda d: {"id": d + "-x", "start": d + "T10:00:00+00:00", "people": P}
+        L = [(c("2026-12-08"), {"next_steps": [x]}), (c("2026-12-15"), {"next_steps": []})]
+        return "kept" if C.kept(L, 0, x) else "asked" if C.perhaps_done(x, L, 0) else "late"
+
+    def test_how_people_write_a_step(self):
+        each = lambda T: [w.strip() for w in T.replace("\n", "|").split("|")]
+        self.assertEqual([w for w in each(self.MEETINGS) if self.after_a_call(w) == "late"], [])
+        self.assertEqual([w for w in each(self.PROMISES) if self.after_a_call(w) == "kept"], [])
+        self.assertEqual([w for w in each(self.SENDS) if self.after_a_call(w) != "late"], [])
+        for w in ("Demo", "Call on Thursday", "Meeting next Tuesday at 10", "Follow-up call with Dana", "Talk to Dana again", "Pilot review with Dana", "Catch up on the 14th", "Meet Priya"):
+            self.assertEqual(self.after_a_call(w), "kept", w)
 
     def test_a_meeting_we_cannot_be_sure_of_is_asked_about(self):
         step = lambda w: [{"who": "us", "what": w, "due": "2026-12-15", "quote": "Tuesday is fine"}]
-        self.call(["Tuesday?", "Tuesday is fine."], at="2026-12-08", next_steps=step("Get the owners on a call"))
+        self.call(["Tuesday?", "Tuesday is fine."], at="2026-12-08", next_steps=step("Walk the owners through it"))
         self.now("2026-12-16")
-        self.assertTrue(any(r.startswith("We owe: Get the owners") for r in self.risks()))  # no later call: it is late
+        self.assertTrue(any(r.startswith("We owe: Walk the owners") for r in self.risks()))  # no later call: it is late
         self.call(["Hi there.", "Hello."], at="2026-12-15")
-        self.assertTrue(any(r.startswith("Did this happen on 2026-12-15? Get the owners") for r in self.risks()), self.risks())
+        self.assertTrue(any(r.startswith("Seen to by the call on 2026-12-15? Walk the owners") for r in self.risks()), self.risks())
         self.assertFalse(any("We owe" in r for r in self.risks()))
-        self.assertIn("Was that the call on 2026-12-15?", self.ok("today"))
+        self.assertIn("Seen to by the call on 2026-12-15?", self.ok("today"))
         self.ok("done", "Hartley", "owners", "--on", "2026-12-15")
-        self.assertNotIn("Get the owners", self.ok("today"))
+        self.assertNotIn("Walk the owners", self.ok("today"))
 
     def test_our_own_yes_is_not_theirs(self):
         i = self.call(["Shall we say the twentieth?", "It could work, if the partners say yes.", "Great, the twentieth it is."], at="2026-12-15")

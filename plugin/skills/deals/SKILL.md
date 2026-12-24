@@ -13,7 +13,7 @@ description: >
 
 - All of them: `C deals`, worst first (`--owner Sam`). One: `C deal hartley`.
 - Change: `C deal hartley stage=Proposal amount=41000 close=2026-03-01 owner="Sam Ortiz" call=commit`. `call` is the rep's own word: commit, likely or maybe. `touched=today` when there was contact that wasn't a call. `status=won` or `lost` closes it today, or on its close date if that has passed; add `close=` for another day. Ask if anything promised still has to happen.
-- A promise that was kept: `C done hartley contract`, `--on 2026-12-18` if it wasn't today. Until then a late one of ours stays a warning. If the words fit more than one thing it changes nothing and lists them: ask the user if you can't tell. A meeting counts as kept once there was a later call, or one about that customer's other deal within three days. `Did this happen?` means the script can't tell: ask, or tick it off if a later call shows it.
+- A promise that was kept: `C done hartley contract`, `--on 2026-12-18` if it wasn't today. Until then a late one of ours stays a warning. If the words fit more than one thing it changes nothing and lists them: ask the user if you can't tell. A meeting that names the buyer, or a bare "Demo" or "Call on Thursday", counts as kept once there was a later call, or one about that customer's other deal within three days. `Seen to by the call on ...?` means the script can't tell: ask, or tick it off if that call shows it.
 - They heard something with no recording, or say a point here is wrong: `heard.md` and `correct.md` in `${CLAUDE_PLUGIN_ROOT}/skills/calls/`.
 - The buyer named a ceiling ("under thirty five"), not a price? That isn't the amount. Ask what you will quote.
 
