@@ -11,7 +11,7 @@ description: >
 
 The page is a private Claude artifact. Its database holds everything a calls folder does.
 
-`C` is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <a working folder>`. Tool names below may differ a little in your session. No way here to publish an artifact with a database? Say so and stay with a folder.
+`C` is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <a working folder>`. Keep that folder in your home or project folder: the tools that send files may refuse one under `/tmp`. Tool names below may differ a little in your session. No way here to publish an artifact with a database? Say so and stay with a folder.
 
 ## Create it, once
 
