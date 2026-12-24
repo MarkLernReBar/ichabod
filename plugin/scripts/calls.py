@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import transcripts
 
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 FIELDS = {
     "pain": "What is wrong today, in their words",
     "impact": "What it costs them, or what fixing it is worth",
@@ -576,6 +576,13 @@ def named(b, c, n):
     return [d for d in b.deals.values() if OPEN(d) and d["id"] not in mine and any(len(k) > 3 and k not in own and f" {k} " in text for k in (norm(d["name"]), norm(d.get("account") or "")))]
 
 
+def kin(b, n):
+    """The same customers' other open deals."""
+    ids = deals_of(n)
+    A = {norm(b.deals[i].get("account") or "") for i in ids if i in b.deals} - {""}
+    return [d for d in b.deals.values() if OPEN(d) and d["id"] not in ids and norm(d.get("account") or "") in A]
+
+
 def in_crm(b, x):
     """The deal here that a CRM's row means: by its id there, then by its exact name."""
     return next((d for d in b.deals.values() if x.get("link") and d.get("link") == x["link"]), None) or next((d for d in b.deals.values() if norm(d["name"]) == norm(x["name"]) and not (d.get("link") and x.get("link"))), None)
@@ -617,6 +624,44 @@ OPEN = lambda d: d.get("status", "open") == "open"
 def deal_calls(b, i):
     r = [(b.calls[k], about(n, i)) for k, n in b.notes.items() if i in deals_of(n) and k in b.calls]
     return sorted(r, key=lambda x: x[0].get("start") or "")
+
+
+def worries(C):
+    """What the buyer raised on these calls that nobody has settled since, oldest first. A later call that says nothing about it settles nothing."""
+    W = {}
+    for c, n in C:
+        for x in n["topics"]:
+            k = norm(x["about"])
+            if x["side"] != "them" or x["type"] not in ("objection", "price", "risk"):
+                continue
+            if x.get("done") or x.get("handled") is True:
+                W.pop(k, None)
+            elif x.get("handled") is False:
+                W[k] = dict(x, call=c["id"], on=ids_day(c), since=(W.get(k) or {}).get("since") or ids_day(c))
+    return list(W.values())
+
+
+def owed(C):
+    """What we said we would do on earlier calls, that nobody has ticked off."""
+    return [dict(x, on=ids_day(c)) for c, n in C[:-1] for x in n["next_steps"] if x["who"] == "us" and not x.get("done")]
+
+
+def unsettled(b):
+    """Every worry still open anywhere: (call, line, what about)."""
+    U = {(x["call"], x["line"], norm(x["about"])) for i in b.deals for x in worries(deal_calls(b, i))}
+    return U | {(i, x["line"], norm(x["about"])) for i, n in b.notes.items() if not deals_of(n) for x in n["topics"] if x.get("handled") is False and not x.get("done")}
+
+
+def open_before(b, c, ids):
+    """Said when a call is read: what earlier calls left open on its deals."""
+    for i in ids:
+        E = [(o, n) for o, n in deal_calls(b, i) if o["id"] != c["id"] and (o.get("start") or "") <= (c.get("start") or "")]
+        W = [x for x in worries(E + [(c, about(b.notes[c["id"]], i))]) if x["call"] != c["id"]]
+        O = owed(E + [(c, {})])
+        if W:
+            print(f"STILL OPEN on {b.deals[i]['name']}: " + "; ".join(f"{x['about']} ({x['on']})" for x in W) + ". Did the buyer settle one on this call? Add a topic with the same `about`, handled true, and their words. Silence settles nothing")
+        if O:
+            print(f"WE SAID WE WOULD, on {b.deals[i]['name']}: " + "; ".join(f"{x['what']} ({x['on']})" for x in O[-6:]) + f". If this call shows one was done: done '{b.deals[i]['name']}' '<what>' --on <day>")
 
 
 def state(b, d):
@@ -686,10 +731,10 @@ def state(b, d):
                 late = k == "close" and str(x["to"])[:7] > str(v)[:7]  # "January" is any day in January
                 if k == "amount" or late:
                     risk(2 if late else 1, f"The buyer's words point to {x['to']}, but the deal says {v}", x)
+        for x in reversed(worries(C)):
+            risk(1, f"Left unanswered: {x['about']}" + (f" (since {x['since']})" if x["since"] != last else ""), x)
         for x in C[-1][1]["topics"]:
             x = dict(x, call=C[-1][0]["id"])
-            if x["side"] == "them" and x["type"] in ("objection", "price", "risk") and x.get("handled") is False:
-                risk(1, f"Left unanswered: {x['about']}", x)
             if x["side"] == "them" and x["type"] == "rival":
                 risk(1, f"Also looking at {x['about']}", x)
     said = [f for f in b.fields if f in F and F[f]["side"] == "them"]
@@ -1006,16 +1051,18 @@ def cmd_note(a, b):
     n["deal"] = every[0] if every else None
     if every[1:]:
         n["also"] = every[1:]
-    kept = {(x["who"], x["line"]): x["done"] for x in (b.notes.get(c["id"]) or {}).get("next_steps", []) if x.get("done")}
-    for x in n["next_steps"]:  # a step ticked off stays ticked off when the call is read again
-        if (x["who"], x["line"]) in kept:
-            x["done"] = kept[x["who"], x["line"]]
+    for part, k in (("next_steps", "who"), ("topics", "type")):  # what was ticked off stays ticked off when the call is read again
+        kept = {(x[k], x["line"]): x["done"] for x in (b.notes.get(c["id"]) or {}).get(part, []) if x.get("done")}
+        for x in n[part]:
+            if (x[k], x["line"]) in kept:
+                x["done"] = kept[x[k], x["line"]]
     save(os.path.join(b.root, "notes", c["id"] + ".json"), n)
     b.notes[c["id"]] = n
     k = sum(bool(x.get("quote")) for p in ("facts", "topics", "next_steps", "scores", "moments", "suggest") for x in n[p])
     print(f"Saved. {many(k, 'quote')} checked against the transcript.{said}")
     also = named(b, c, n) if every else []
-    also += [d for d in b.deals.values() if OPEN(d) and d["id"] not in every and d not in also and any(d.get("account") and norm(d["account"]) == norm(b.deals[i].get("account") or "") for i in every)]
+    also += [d for d in kin(b, n) if d not in also]
+    open_before(b, c, every)
     lack = missed(b, c, n)
     if lack:
         print("The CRM also has this call under: " + ", ".join(lack) + '. If it was about that too, write the note again with "deal" as a list')
@@ -1094,6 +1141,9 @@ def cmd_deal(a, b):
     for f, h in b.fields.items():
         x = s["facts"].get(f)
         print(f"  {f}: " + (f"{x['value']}{'' if x['side'] == 'them' else '  [only we said this]'}\n      {ev(x)}" if x else f"NOT KNOWN ({h.lower()})"))
+    old = owed(deal_calls(b, d["id"]))
+    if old:
+        print("FROM EARLIER CALLS, never ticked off: " + "; ".join(f"{x['what']} ({x['on']})" for x in old[-6:]))
     print("PEOPLE: " + (", ".join(f"{k} (last heard {v})" for k, v in s["buyers"].items()) or "nobody yet"))
     if s["steps"]:
         print("NEXT STEPS, from the last call")
@@ -1112,6 +1162,15 @@ def finish_step(b, n, x, on=None):
 
 def cmd_done(a, b):
     d = b.deal(a.deal)
+    W = [x for x in worries(deal_calls(b, d["id"])) if norm(a.what) in norm(x["about"])]
+    if len(W) == 1 and not any(norm(a.what) in norm(x["what"]) and not x.get("done") for _, n in deal_calls(b, d["id"]) for x in n["next_steps"]):
+        n = b.notes[W[0]["call"]]
+        for x in n["topics"]:
+            if norm(x["about"]) == norm(W[0]["about"]):
+                x["done"] = str(day(a.on)) if a.on else str(today())
+        save(os.path.join(b.root, "notes", n["call"] + ".json"), n)
+        print(f"Settled, on your word: {W[0]['about']}")
+        return
     hit = [(b.notes[n["call"]], x) for _, n in deal_calls(b, d["id"]) for x in n["next_steps"] if not x.get("done") and norm(a.what) in norm(x["what"])]
     if len(hit) != 1:
         raise Oops(("no open step" if not hit else f"{len(hit)} steps") + f" on {d['name']} matching '{a.what}'")
@@ -1358,7 +1417,7 @@ def cmd_find(a, b):
 def cmd_said(a, b):
     """What buyers keep bringing up: from the notes, then the plain word counts."""
     since = str(day(a.since)) if a.since else ""
-    G = collections.defaultdict(list)
+    G, U = collections.defaultdict(list), unsettled(b)
     for i, n in b.notes.items():
         if i in b.calls and ids_day(b.calls[i]) >= since:
             for x in n["topics"]:
@@ -1366,7 +1425,7 @@ def cmd_said(a, b):
                     G[x["type"], norm(x["about"])].append((i, n, x))
     for (t, _), L in sorted(G.items(), key=lambda g: (-len({x[0] for x in g[1]}), g[0]))[:a.limit]:
         D = {d for _, n, x in L for d in x.get("deal") or deals_of(n) if d in b.deals}
-        left = sum(x.get("handled") is False for _, _, x in L)
+        left = sum((i, x["line"], norm(x["about"])) in U for i, _, x in L)
         print(f"{t}: {L[0][2]['about']}. {many(len({x[0] for x in L}), 'call')}, {many(len(D), 'deal')}" + (f" worth {total(b, [b.deals[d] for d in D])}" if D else "") + (f", left unanswered {many(left, 'time')}" if left else ""))
         for i, _, x in L[:3]:
             print(f"    \"{x['quote']}\" ({x['who_said']}, line {x['line']} of {i})")
@@ -1488,7 +1547,7 @@ def cmd_config(a, b):
 
 
 def cmd_check(a, b):
-    bad = 0
+    bad, same = 0, collections.defaultdict(lambda: ({}, {}))
     for i, n in b.notes.items():
         if i not in b.calls:
             print(f"note without its call: {i}"); bad += 1
@@ -1502,9 +1561,14 @@ def cmd_check(a, b):
                 print(f"{i}: its deal is missing: {d}"); bad += 1
         if missed(b, b.calls[i], n):
             print(f"hint: the CRM also has {i} under {', '.join(missed(b, b.calls[i], n))}. If it was about that too, write its note again with every deal")
+        for d in kin(b, n) if n["kind"] != "internal" else []:
+            same[norm(d["account"])][0][d["name"]] = 1
+            same[norm(d["account"])][1][i] = 1
         also = named(b, b.calls[i], n) if deals_of(n) else []
         if also:
             print(f"hint: {i} is filed under {', '.join(b.deals[d]['name'] for d in deals_of(n) if d in b.deals)} and also names {', '.join(d['name'] for d in also[:6])}. If it was about both, write its note again with both")
+    for who, (D, I) in same.items():
+        print(f"hint: {who} has other open deals. Were these calls also about {' or '.join(D)}? {', '.join(I)}. If one was, write its note again with every deal")
     bad += len(b.bad)
     un = [c["id"] for c in b.calls.values() if any(not p.get("side") for p in c["people"])]
     if un:
@@ -1545,7 +1609,7 @@ def main(argv=None):
     cmd("read", cmd_read, "a transcript, with line numbers", ("call", {}), ("--from", dict(dest="start", type=int, default=1)), ("--to", dict(dest="end", type=int)))
     cmd("note", cmd_note, "save what a call means; every quote is checked", ("call", {}), ("file", dict(help="JSON, or -")))
     cmd("deal", cmd_deal, "one deal, or change it: deal 'Hartley' amount=41000 close=2026-03-01", ("deal", {}), ("set", dict(nargs="*")), ("--json", dict(action="store_true")))
-    cmd("done", cmd_done, "a promised step was done", ("deal", {}), ("what", {}), ("--on", dict(help="the day it was done, if not today")))
+    cmd("done", cmd_done, "a promised step was done, or a worry was settled outside a call", ("deal", {}), ("what", {}), ("--on", dict(help="the day it was done, if not today")))
     cmd("export", cmd_export, "rows for another system", ("what", dict(choices=["deals", "calls", "facts", "topics", "steps", "scores"])), ("--csv", dict(action="store_true")))
     cmd("deals", cmd_deals, "open deals, the worst first", ("--load", dict(metavar="FILE", help="bring in deals from a CRM: JSON or CSV")), ("--owner", {}), ("--limit", dict(type=int, default=30)))
     cmd("forecast", cmd_forecast, "the quarter, by what buyers said", ("--by", dict(help="to this date")))

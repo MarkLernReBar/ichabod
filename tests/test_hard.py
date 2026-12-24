@@ -248,7 +248,9 @@ class Folder(Base):
         o = self.ok("note", i, "-", stdin=json.dumps(n))
         self.assertIn("New deal: Hartley cards", o)
         a, b = self.ok("deal", "Hartley fleet"), self.ok("deal", "Hartley cards")
-        self.assertNotIn("price too high", a)
+        self.assertIn("Left unanswered: price too high (since 2026-12-21)", a)  # signing isn't the same as saying the price is settled
+        self.assertIn("STILL OPEN on Hartley fleet: price too high (2026-12-21)", o)
+        self.assertNotIn("too expensive", a)
         self.assertIn("Priya, signed off", a)
         self.assertIn("them: Sign", a)
         self.assertNotIn("smaller quote", a)
@@ -270,6 +272,38 @@ class Folder(Base):
         d = json.loads(re.search(r"window\.CALLS=(.*)</script>", read(os.path.join(self.d, "calls.html")))[1])
         self.assertEqual(d["calls"][i]["deal"], "Hartley fleet, Hartley cards")
         self.assertIn("Every quote", self.ok("check"))
+
+    def test_a_worry_stays_until_the_buyer_settles_it(self):
+        self.start()
+        w = {"type": "price", "about": "price too high", "quote": "last time this took us four months", "handled": False}
+        first = self.one(facts=[], topics=[w])
+        say = lambda day, *T: self.one("Call " + day, at=day, talk=[("Sam Ortiz", 1, f"Hello on the {day}. The price is settled then."), ("Dana Reyes", 9, "Yes, the price works for us now.")], facts=[], next_steps=[], scores=[], moments=[], suggest=[], topics=list(T))
+        yes = {"type": "price", "about": "Price too high", "handled": True}
+        left = lambda: "Left unanswered: price too high" in self.ok("deal", "Hartley")
+        say("2026-12-22")
+        self.assertTrue(left())  # silence settles nothing
+        say("2026-12-23", dict(yes, quote="The price is settled then"))
+        self.assertTrue(left())  # nor does our own word for it
+        self.assertIn("left unanswered 1 time", self.ok("said"))
+        last = say("2026-12-24", dict(yes, quote="the price works for us now"))
+        self.assertFalse(left())
+        self.assertNotIn("left unanswered", self.ok("said"))
+        self.ok("forget", last, "--yes")
+        self.assertTrue(left())
+        self.assertIn("Settled, on your word", self.ok("done", "Hartley", "price too"))
+        self.assertFalse(left())
+        m = json.loads(read(os.path.join(self.d, "notes", first + ".json")))
+        self.assertTrue(m["topics"][0]["done"])
+
+    def test_a_promise_from_an_earlier_call(self):
+        self.start()
+        self.one(facts=[], topics=[], next_steps=[{"who": "us", "what": "Send the contract", "quote": "I'll send the contract on Thursday"}])
+        i = self.one("Later", at="2026-12-22", talk=self.TWO, note=None)
+        o = self.ok("note", i, "-", stdin=json.dumps({"deal": "Hartley fleet", "kind": "demo", "summary": "x"}))
+        self.assertIn("WE SAID WE WOULD, on Hartley fleet: Send the contract", o)
+        self.assertIn("never ticked off: Send the contract", self.ok("deal", "Hartley fleet"))
+        self.ok("done", "Hartley fleet", "contract")
+        self.assertNotIn("never ticked off", self.ok("deal", "Hartley fleet"))
 
     def test_two_deals_have_to_be_told_apart(self):
         i, n = self.two()
@@ -293,7 +327,9 @@ class Folder(Base):
         self.assertIn("Was it about these too?", o)
         self.assertIn("Brava", o)
         self.assertIn("Hartley cards", o)
-        self.assertIn(f"hint: {i}", self.ok("check"))
+        o = self.ok("check")
+        self.assertIn(f"hint: {i}", o)
+        self.assertIn(f"Were these calls also about Hartley cards? {i}", o)
 
     def test_erasing_one_of_two_deals(self):
         i, n = self.two()

@@ -127,11 +127,12 @@ def merge(kind, i, mine, theirs):
         return dump(sorted(set(json.loads(mine)) | set(json.loads(theirs)))), False
     if kind == "notes":  # promises kept on either side stay kept
         a, b = json.loads(mine), json.loads(theirs)
-        done = {(x.get("line"), x.get("what")): x["done"] for x in b["next_steps"] if x.get("done")}
-        for x in a["next_steps"]:
-            if not x.get("done") and (x.get("line"), x.get("what")) in done:
-                x["done"] = done[x.get("line"), x.get("what")]
-        bare = lambda n: dump(dict(n, next_steps=[{k: v for k, v in x.items() if k != "done"} for x in n["next_steps"]]))
+        for part, w in (("next_steps", "what"), ("topics", "about")):
+            done = {(x.get("line"), x.get(w)): x["done"] for x in b.get(part) or [] if x.get("done")}
+            for x in a.get(part) or []:
+                if not x.get("done") and (x.get("line"), x.get(w)) in done:
+                    x["done"] = done[x.get("line"), x.get(w)]
+        bare = lambda n: dump(dict(n, **{p: [{k: v for k, v in x.items() if k != "done"} for x in n.get(p) or []] for p in ("next_steps", "topics")}))
         return dump(a), bare(a) != bare(b)
     return mine, True
 

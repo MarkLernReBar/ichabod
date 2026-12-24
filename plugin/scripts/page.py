@@ -44,13 +44,13 @@ def gather(C, b, days, words=True):
                 calls[i]["rev"] = c["mark"] + str([S.get(p) for p in sorted(S)])
     now = C.coach(b, C.today() - timedelta(30), None)
     team = [{"name": w, "calls": len(r["calls"]), "talk": C.mean(r["talk"]), "mono": C.mean(r["monologue"]), "asked": C.mean(r["per_hour"]), "next": [sum(r["next"]), len(r["next"])], "scores": {k: [C.mean([x[0] for x in v]) / 2, len(v), min(v, key=lambda x: x[0])[1]] for k, v in r["scores"].items()}} for w, r in now.items()]
-    topics = {}
+    topics, U = {}, C.unsettled(b)
     for i, n in b.notes.items():
         if i in calls:
             for x in n["topics"]:
                 if x["side"] == "them":
                     t = topics.setdefault(x["type"] + C.norm(x["about"]), {"type": x["type"], "about": x["about"], "said": []})
-                    t["said"].append({"call": i, "line": x["line"], "quote": x["quote"], "who": x["who_said"], "handled": x.get("handled")})
+                    t["said"].append({"call": i, "line": x["line"], "quote": x["quote"], "who": x["who_said"], "handled": x.get("handled") if x.get("handled") is not False else (i, x["line"], C.norm(x["about"])) not in U})
     return {"name": b.cfg["name"], "cur": b.cur, "today": str(C.today()), "hi": str(hi), "deals": list(of.values()), "calls": calls, "team": team, "card": b.card, "fields": b.fields, "topics": sorted(topics.values(), key=lambda t: -len({x["call"] for x in t["said"]})),
             "won": [len(won), sum(d.get("amount") or 0 for d in won)], "undated": [s["deal"]["id"] for s in undated], "buckets": {k: [s["deal"]["id"] for s in v] for k, v in G.items()}, "names": C.BUCKETS}
 
