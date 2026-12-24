@@ -15,7 +15,7 @@ Ichabod reads the transcripts your recorder already makes and tells you which de
 /plugin install ichabod@ichabod
 ```
 
-Type these in Claude Code.
+Type these in Claude Code. It needs Python 3, which most computers with Claude Code have.
 
 Then say **"set up Ichabod"**, or paste a transcript and say "read this call".
 
@@ -23,8 +23,8 @@ Then say **"set up Ichabod"**, or paste a transcript and say "read this call".
 
 This is a free beta. Be as skeptical of it as it is of your forecast.
 
-- **Tested:** the scripts on Linux, Mac and Windows; one made-up call in 25 layouts, taken from what each recorder documents or exports, and 8,800 damaged versions of them; 1,500 hour-long calls in one folder; fourteen commands writing to one folder at once; seven new-user trials, three of them on this version, where Claude started from nothing, including garbled text, a transcript with instructions hidden in it and a request to erase a customer.
-- **Not proven yet:** calls from a real sales team over a real quarter, a live connection to each recorder, and a team sharing one page. How well it reads a call depends on Claude, so check the quotes before you act on something that matters. The script proves the words were said, not that Claude understood them. They are one tap away.
+- **Tested:** the scripts on Linux, Mac and Windows, with 330 tests you can run; transcripts in the layouts the common recorders document or export, and thousands of damaged versions of them; several copies of one folder changed at random and brought together; 1,500 hour-long calls in one folder; first-time-user trials where Claude started from nothing, including garbled text, a transcript with instructions hidden in it and a request to erase a customer. The calls in all of that were made up. An earlier version was also run on real calls from one company.
+- **Not proven yet:** a real sales team over a real quarter, a live connection to each recorder, a team sharing one page, and how good and how quick the page's own first reading is. How well it reads a call depends on Claude. The script proves that the words were said and by whom, not that they mean what Claude wrote beside them, so read the quote before you act on something that matters. It is one tap away.
 
 Found something wrong? [Open an issue](https://github.com/MarkLernReBar/ichabod/issues). Leave real customer names and transcripts out of it.
 

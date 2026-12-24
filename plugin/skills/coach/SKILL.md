@@ -11,7 +11,7 @@ description: >
 
 `C` is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/calls.py --dir <folder with calls.json>`. No such folder here? Their calls may live on their page: `${CLAUDE_PLUGIN_ROOT}/skills/live/SKILL.md` brings them down, and takes changes back up before you finish. None there either: the start skill.
 
-`C coach "Sam"` for one person with examples, `C coach` for everyone, `--days 90` for longer.
+`C coach "Sam"` for one person with examples, `C coach` for everyone. It looks at the last 30 days: when it says there are earlier calls, and there are fewer than three in the period or the user asks how someone is developing, run it again with the `--days` it gives.
 
 **Pick one thing.** The habit that would change the most deals, seen on at least two calls. Then:
 1. One thing they do well, with the moment.

@@ -21,6 +21,11 @@ def gather(C, b, days, words=True):
         if C.OPEN(d):
             s = C.state(b, d)
             of[d["id"]] = dict(s, bucket=C.bucket(b, s))
+            L = C.deal_calls(b, d["id"])
+            for k, (c, _) in enumerate(L[:-1]):  # what we promised on earlier calls and nobody ticked off, as in calls.py. The late ones say so themselves
+                for x in s["steps"]:
+                    if x["call"] == c["id"] and x["who"] == "us" and not (x["late"] or x.get("done") or C.kept(L, k, x)):
+                        x["open"] = True
     used = {x["call"] for s in of.values() for x in s["facts"].values()} | {c for s in of.values() for c in s["calls"]}
     cited = {}
     for n in b.notes.values():
@@ -49,10 +54,10 @@ def gather(C, b, days, words=True):
         if i in calls:
             for x in n["topics"]:
                 if x["side"] == "them":
-                    t = topics.setdefault(x["type"] + C.norm(x["about"]), {"type": x["type"], "about": x["about"], "said": []})
-                    t["said"].append({"call": i, "line": x["line"], "quote": x["quote"], "who": x["who_said"], "handled": x.get("handled") if x.get("handled") is not False else (i, x["line"], C.norm(x["about"])) not in U})
-    return {"name": b.cfg["name"], "cur": b.cur, "today": str(C.today()), "hi": str(hi), "deals": list(of.values()), "calls": calls, "team": team, "card": b.card, "fields": b.fields, "topics": sorted(topics.values(), key=lambda t: -len({x["call"] for x in t["said"]})),
-            "won": [len(won), sum(d.get("amount") or 0 for d in won)], "undated": [s["deal"]["id"] for s in undated], "buckets": {k: [s["deal"]["id"] for s in v] for k, v in G.items()}, "names": C.BUCKETS}
+                    t = topics.setdefault(("" if x["type"] in C.WORRY else x["type"]) + "/" + C.norm(x["about"]), {"type": x["type"], "about": x["about"], "said": []})
+                    t["said"].append({"call": i, "line": x["line"], "quote": x["quote"], "who": x["who_said"], "handled": x.get("handled") if x.get("handled") is not False and not C.fear(x) else (i, x["line"], C.norm(x["about"])) not in U})
+    return {"name": b.cfg["name"], "cur": b.cur, "today": str(C.today()), "lo": str(lo), "hi": str(hi), "deals": list(of.values()), "calls": calls, "team": team, "card": b.card, "fields": b.fields, "topics": sorted(topics.values(), key=lambda t: -len({x["call"] for x in t["said"]})),
+            "won": [len(won), C.sums(b, won)[b.cur], C.sums(b, won), sum(d.get("amount") is None for d in won)], "targets": C.against(b, lo, hi, G, won), "undated": [s["deal"]["id"] for s in undated], "buckets": {k: [s["deal"]["id"] for s in v] for k, v in G.items()}, "names": C.BUCKETS, **({} if words else {"ours": [m["name"] for m in b.cfg["team"]]})}  # who is ours: only the live page asks
 
 
 def write(C, b, out, days):

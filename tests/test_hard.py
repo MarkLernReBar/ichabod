@@ -36,6 +36,97 @@ class Recorders(unittest.TestCase):
                         self.good(transcripts.parse(transcripts.decode(v.encode(enc))))
                     self.good(transcripts.parse(v.replace("\n", "\r\n")))
 
+    def test_answers_from_a_connected_recorder(self):
+        for k, v in shapes.ANSWERS.items():
+            with self.subTest(k):
+                got = transcripts.several(v if isinstance(v, str) else json.dumps(v))
+                self.assertEqual(len(got), 1)
+                self.good(transcripts.parse(got[0]))
+
+    def test_answers_that_are_not_what_was_said(self):
+        for k, (v, why) in shapes.REFUSED.items():
+            with self.subTest(k), self.assertRaisesRegex(ValueError, why):
+                transcripts.parse(v if isinstance(v, str) else json.dumps(v))
+
+    def test_a_list_of_calls(self):
+        for k, (v, ids, more) in shapes.LISTS.items():
+            with self.subTest(k):
+                rows, again = transcripts.listed(json.dumps(v))
+                self.assertEqual(([i for i, _, _ in rows], again), (ids, more))
+        for bad in ("transcripts[1]{id,title}:\n abc,Pilot", '{"ok": true}', '{"meetings": [{"id": "a", "title": "x"}, {"title": "no id"}]}', "", "[1, 2"):
+            with self.subTest(bad), self.assertRaises(ValueError):
+                transcripts.listed(bad)
+
+    def test_pages_of_plain_text_cut_in_the_middle(self):
+        s = f"Me: {shapes.A}\nThem: {shapes.B}\nMe: {shapes.C}"
+        for cut in (s.index("four"), s.index("Me: U"), s.index("Hi")):
+            a, b = s[:cut], s[cut:]
+            wrap = lambda t, n: json.dumps(shapes.mcp({"transcript": t, "next_offset": n}))
+            self.good(transcripts.join([wrap(a, cut), wrap(b, None)]))
+            with self.assertRaisesRegex(ValueError, "there is more"):
+                transcripts.join([wrap(a, cut), wrap(b, 99)])
+
+    def test_talk_about_a_summary_is_still_talk(self):
+        for s in ("Sam Ortiz: Next steps?\nDana Reyes: Send the summary.\nSam Ortiz: Action items: one, the contract.", "0:01 - Sam Ortiz\nLet me share the\nSummary\nof it all.\n0:09 - Dana Reyes\nFine.\n0:12 - Sam Ortiz\nGood.",
+                  "Sam: Hello there.\nDana: Hello to you.", "- Sam: Hello there.\n- Dana: Hello.\n- Sam: Shall we?"):
+            self.assertGreater(len(transcripts.parse(s)["turns"]), 1)
+
+    def test_notes_around_a_transcript_were_not_said(self):
+        s = f"Transcript\nSam Ortiz: {shapes.A}\nDana Reyes: {shapes.B}\nSam Ortiz: {shapes.C}\n\nSummary\n\nSam Ortiz: Will send it.\nThey agreed."
+        self.good(transcripts.parse(s))
+        c = transcripts.parse(json.dumps({"transcript": "we would like to sign in january and then see how it goes from there with all of the trucks and drivers", "summary": "They like it. " * 40}))
+        self.assertTrue(c["turns"][0]["text"].startswith("we would"))
+
+    def test_no_word_is_lost_to_a_heading(self):
+        """What people say can be "Notes." and "Transcript." and "Next steps", in every layout."""
+        for T in ([("Sam Ortiz", "Did you get the document?"), ("Dana Reyes", "Notes."), ("Sam Ortiz", "Which one?"), ("Dana Reyes", "Transcript"), ("Sam Ortiz", "And after that?"), ("Dana Reyes", "Next steps"), ("Sam Ortiz", "Good.")],
+                  [("Sam Ortiz", "The agenda: notes, pricing, next steps."), ("Dana Reyes", "In summary, it took four months."), ("Sam Ortiz", "Action items: I send the contract."), ("Dana Reyes", "Key takeaways: price is fine.")]):
+            want = " ".join(x for _, x in T)
+            colon = "\n".join(f"{w}: {x}" for w, x in T)
+            under = lambda gap: "\n\n".join(f"{w}  0:{i:02d}{gap}{x}" for i, (w, x) in enumerate(T, 1))
+            for k, s in {"colon": colon, "blank": colon.replace("\n", "\n\n"), "bullets": "\n".join("- " + l for l in colon.split("\n")), "under": under("\n"), "under, blank": under("\n\n"),
+                         "titled": "Transcript\n\n" + under("\n"), "titled, blank": "Transcript\n\n" + under("\n\n"), "agenda first": "Agenda\n1. Price\n\n" + colon, "notes first, no title": "Notes\n\nCall her.\n\n" + colon + "\nDana Reyes: Bye.\nSam Ortiz: Bye.",
+                         "notes first": "Summary\n\nWent well.\n\nTranscript\n\n" + under("\n"), "both sides": "Notes\n\nWent well.\n\n## Transcript\n\n" + colon + "\n\nAction items\n\n- call her",
+                         "in a field": json.dumps({"title": "Pilot", "notes": colon + "\nDana Reyes: Bye.\nSam Ortiz: Bye."}), "lines": json.dumps({"transcript": colon.split("\n")})}.items():
+                with self.subTest(k, first=T[0][1]):
+                    got = " ".join(x["text"] for x in transcripts.parse(s)["turns"])
+                    self.assertEqual(got.replace(" Bye. Bye.", ""), want)
+        s = "Transcript\n\nSam: One.\nDana: Two.\n\nNext steps\n\nSam: Three.\nDana: Four."  # headings inside a talk
+        c = transcripts.parse(s)
+        self.assertEqual([x["who"] for x in c["turns"]], ["Sam", "Dana", "Sam", "Dana"])
+        self.assertIn("HEADING", c["say"][0])
+
+    def test_pages_cut_at_any_letter(self):
+        T = [("Sam Ortiz", shapes.A), ("Dana Reyes", shapes.B), ("Sam Ortiz", shapes.C)]
+        for s in ("\n".join(f"{w}: {x}" for w, x in T), "\n\n".join(f"{w}  0:{i}3\n{x}" for i, (w, x) in enumerate(T)), "\n".join(f"[00:0{i}] {w}: {x}" for i, (w, x) in enumerate(T))):
+            for cut in range(1, len(s)):
+                with self.subTest(s[:cut][-20:]):
+                    self.good(transcripts.join([json.dumps({"transcript": s[:cut], "next_offset": cut}), json.dumps({"transcript": s[cut:], "next_offset": None})]))
+        two = transcripts.join([shapes.SHAPES["meet doc"], shapes.SHAPES["meet doc"].replace(shapes.A, "We are back.")])  # stopped and started again: two documents
+        self.assertTrue(any(x["text"].endswith("on Thursday. We are back.") for x in two["turns"]))
+
+    def test_times_as_links_and_with_the_day(self):
+        u = "(https://fathom.example/calls/9?timestamp=3)"
+        for a, b in (("[0:0%d]" + u + " %s: %s", "\n"), ("**%s** [0:0%d]" + u + "\n%s", "\n\n"), ("[2026-12-21T15:00:0%d-05:00] %s: %s", "\n")):
+            L = [(3, "Sam Ortiz", shapes.A), (7, "Dana Reyes", shapes.B), (9, "Sam Ortiz", shapes.C)]
+            self.good(transcripts.parse(b.join(a % ((w, t, x) if a[0] == "*" else (t, w, x)) for t, w, x in L)))
+        z = [{"text": x, "ts": f"00:00:0{t}.100", "end_ts": f"00:00:0{t}.900", "users": [{"username": w}]} for t, w, x in ((3, "Sam Ortiz", shapes.A), (7, "Dana Reyes", shapes.B))]
+        self.good(transcripts.parse(json.dumps({"transcript": {"timeline": z}})))
+
+    def test_damaged_answers_never_crash(self):
+        import random
+        r = random.Random(7)
+        for v in [*shapes.ANSWERS.values(), *(x[0] for x in shapes.REFUSED.values()), *(x[0] for x in shapes.LISTS.values())]:
+            s = v if isinstance(v, str) else json.dumps(v)
+            for _ in range(12):
+                i, j = sorted(r.randrange(len(s)) for _ in "ab")
+                for t in (s[:i], s[:i] + s[j:], s[i:]):
+                    for f in (transcripts.parse, transcripts.several, transcripts.listed):
+                        try:
+                            f(t)
+                        except ValueError:
+                            pass
+
     def test_days_in_the_heading(self):
         for k in ("meet doc", "teams docx new"):
             self.assertEqual(transcripts.parse(shapes.SHAPES[k])["start"], "2026-12-21")
@@ -84,6 +175,67 @@ class Folder(Base):
         with open(p, "wb") as f:
             f.write(b)
         return p
+
+    def test_what_is_new_since_last_time(self):
+        self.start()
+        self.assertIn("List fathom calls from 2026-11-22 on: none are here from fathom yet", self.ok("new", "fathom"))
+        talk = lambda w: "Sam Ortiz: How did it go?\nDana Reyes: It went %s.\nSam Ortiz: Good." % w
+        self.ok("add", "-", "--title", "One", "--at", "2026-12-20", "--source", "Fathom:1", stdin=talk("well"))
+        self.ok("add", "-", "--title", "Two", "--at", "2026-12-19", "--source", "fathom:2", stdin=talk("badly"))
+        self.ok("add", "-", "--title", "Typed in", "--at", "2026-12-22", stdin=talk("quickly"))
+        self.assertIn("from 2026-12-06 on", self.ok("new", "Fathom"))
+        self.ok("forget", "fathom:2", "--yes")
+        o = self.ok("new", "fathom:1", "fathom:2", "fathom:3")
+        self.assertEqual(o, "fathom:3\n1 new, 1 here already, 1 erased or left out: don't fetch it\nHere but not read yet: 2026-12-20-one\n")
+        item = lambda i, d: {"recording_id": i, "title": "Call %d" % i, "created_at": d + "T10:00:00Z"}
+        p = self.put("p1.json", json.dumps(shapes.mcp({"items": [item(1, "2026-12-20"), item(3, "2026-12-21")], "next_cursor": "x"})).encode())
+        q = self.put("p2.json", json.dumps({"items": [item(3, "2026-12-21"), item(4, "2026-12-09")], "next_cursor": None}).encode())
+        self.assertIn("ANOTHER PAGE", self.ok("new", "fathom", p))
+        o = self.ok("new", "fathom", p, q)  # a late one is as new as any
+        self.assertIn("fathom:3  2026-12-21  Call 3\nfathom:4  2026-12-09  Call 4\n2 new, 1 here", o)
+        self.assertNotIn("ANOTHER", o)
+        self.assertIn("whose list", self.no("new", p))
+        self.assertIn("no such file", self.no("new", "fathom", "gone.json"))
+        self.assertIn("already have it", self.ok("add", "-", "--at", "2026-12-22", "--source", "fathom:4", stdin=talk("quickly")))  # it was here with no id
+        self.assertIn("already have it", self.ok("add", "-", "--at", "2026-12-20", "--source", "zoom:Ab==", stdin=talk("well")))  # and from another recorder
+        self.assertIn("0 new, 2 here", self.ok("new", "zoom:Ab==", "zoom:Ab==", "fathom:1", "fathom:4"))
+        self.ok("forget", "2026-12-20-one", "--yes")
+        self.assertIn("2 erased", self.ok("new", "zoom:Ab==", "fathom:1"))
+
+    def test_a_call_left_out_by_its_id(self):
+        self.start()
+        self.one("Fathom 77 review")
+        self.assertIn("no call here", self.no("forget", "fathom:7"))
+        self.assertIn("nothing was erased", self.ok("forget", "fathom:7", "--yes"))
+        self.assertIn("1 call\n", self.ok("list"))
+        self.assertIn("0 new", self.ok("new", "fathom:7"))
+        self.assertIn("erased", self.no("add", "-", "--at", "2026-12-21", "--source", "fathom:7", stdin="Sam: hello\nDana: hi there\nSam: so"))
+        self.assertIn("no call matches", self.no("forget", "Nobody", "--yes"))
+
+    def test_a_meeting_that_repeats_under_one_id(self):
+        self.start()
+        p = self.put("z.json", json.dumps({"meetings": [{"id": 555, "topic": "Weekly", "start_time": d} for d in ("2026-12-14T15:00:00Z", "2026-12-21T15:00:00Z")]}).encode())
+        self.assertIn("a meeting that repeats", self.ok("new", "zoom", p))
+
+    def test_nothing_is_passed_over_in_silence(self):
+        self.start()
+        o = self.ok("add", "-", "--at", "2026-12-14", "--source", "zoom:555", stdin="Notes\n\nCall her Monday.\n\nTranscript\n\nSam: How was it?\nDana: Good.\nSam: So.")
+        self.assertIn("LEFT OUT 4 words", o)
+        o = self.ok("add", "-", "--at", "2026-12-21", "--source", "zoom:555", stdin="Sam: And this week?\nDana: Bad.\nSam: Oh.")
+        self.assertIn("Is it another call?", o)
+        p = self.put("z.json", json.dumps({"meetings": [{"id": 555, "topic": "Weekly", "start_time": "2026-12-21T15:00:00Z"}]}).encode())
+        self.assertIn("this one is NOT here", self.ok("new", "zoom", p))
+        self.ok("add", "-", "--at", "2027-12-21", "--source", "zoom:9", stdin="Sam: Wrong year?\nDana: Yes.\nSam: Oh.")
+        self.assertIn("from 2026-12-08 on", self.ok("new", "zoom"))
+
+    def test_a_bad_answer_does_not_stop_the_rest(self):
+        self.start()
+        bad = self.put("bad.json", json.dumps(shapes.REFUSED["granola, no plan for it"][0]).encode())
+        good = self.put("2026-12-21 pilot.json", json.dumps(shapes.ANSWERS["fathom, get transcript"]).encode())
+        code, o, e = self.run_("add", bad, good)
+        self.assertEqual(code, 1)
+        self.assertIn("answered with an error", e)
+        self.assertIn("1 to read", o)
 
     def test_a_quote_keeps_its_not(self):
         self.start()

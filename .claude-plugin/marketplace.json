@@ -3,12 +3,12 @@
   "owner": {
     "name": "Mark Lerner"
   },
-  "description": "Your sales calls, read closely. Which deals are real, what nobody asked, and one thing to do better next time. Works with any recorder. Free.",
+  "description": "Your sales calls, read closely. Which deals are real, what nobody asked, and one thing to do better next time. Works with the recorder you have. Free.",
   "plugins": [
     {
       "name": "ichabod",
       "source": "./plugin",
-      "description": "Your sales calls, read closely. Which deals are real, what nobody asked, and one thing to do better next time. Works with any recorder. Free."
+      "description": "Your sales calls, read closely. Which deals are real, what nobody asked, and one thing to do better next time. Works with the recorder you have. Free."
     }
   ]
 }

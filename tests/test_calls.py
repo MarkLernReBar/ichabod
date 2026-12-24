@@ -167,8 +167,8 @@ class Calls(Base):
 
     def test_a_deal_the_buyer_backs(self):
         self.start()
-        say = TALK + [("Dana Reyes", 40, "The budget is approved, forty-one thousand."), ("Dana Reyes", 50, "We must be live by the first of February or we renew with the old system.")]
-        self.one(talk=say, facts=[NOTE["facts"][0], {"field": "money", "value": "41k", "quote": "The budget is approved"}, {"field": "timing", "value": "Feb 1", "quote": "live by the first of February"}])
+        say = TALK + [("Dana Reyes", 40, "The budget is approved, forty-one thousand."), ("Dana Reyes", 50, "We must be live by the first of February or we renew with the old system. Send it on Thursday, please.")]
+        self.one(talk=say, next_steps=[dict(NOTE["next_steps"][0], quote="Send it on Thursday")], facts=[NOTE["facts"][0], {"field": "money", "value": "41k", "quote": "The budget is approved"}, {"field": "timing", "value": "Feb 1", "quote": "live by the first of February"}])
         self.ok("deal", "Hartley", "amount=41000", "close=2027-01-20")
         self.assertIn("Backed by the buyer: $41,000", self.ok("forecast", "--by", "2027-03-31"))
 
@@ -253,6 +253,25 @@ class Calls(Base):
         self.ok("view")
         h = read(os.path.join(self.d, "calls.html"))
         self.assertNotRegex(h.replace("http://www.w3.org/2000/svg", ""), r"(src|href)=.?https?:|url\(.?https?:")
+
+    def test_a_slip_changes_nothing(self):
+        self.start()
+        self.one("One")
+        self.ok("deal", "Hartley", "link=501", "amount=38000")
+        was = read(self.d + "/deals.jsonl")
+        self.assertIn("nothing to give another name", self.no("deal", "Nobody", "name=X"))
+        self.assertIn("in the CRM", self.no("deal", "Nobody", "link=501"))
+        self.assertIn("no = in it", self.no("deal", "Hartley", "amount"))  # a question, not an order to empty it
+        self.assertIn("hasn't come yet", self.no("deal", "Hartley", "touched=2030-01-01"))
+        self.assertIn("hasn't come yet", self.no("done", "Hartley", "contract", "--on", "2030-01-01"))
+        self.assertIn("on our side", self.no("heard", "Hartley", "fine", "--who", "sam ortiz", "--by", "Sam"))
+        self.assertIn("missing", self.no("new", "fathom", ""))
+        self.no("target", "5", "--for", "")
+        self.assertIn("No open deal has 'Zoe' as its owner", self.ok("today", "--owner", "Zoe"))
+        self.assertEqual(read(self.d + "/deals.jsonl"), was)
+        i = os.listdir(self.d + "/calls")[0][:-5]
+        self.assertEqual(self.ok("read", i, "--from", "-3", "--to", "2"), self.ok("read", i, "--to", "2"))
+        self.assertIn("owner is now empty", self.ok("deal", "Hartley", "owner="))
 
 
 class FakeDb:
@@ -350,7 +369,7 @@ class Cloud(Base):
         self.db.page("p6", kind="deal", deal="hartley-fleet", set={"gone": True})
         self.db.page("p7", kind="nonsense")
         o = self.down(self.db)
-        self.assertIn("amount is now 41000", o)
+        self.assertIn("amount is now $41,000", o)
         self.assertIn("done: Send the contract", o)
         self.assertIn("1 to read: 2026-12-22-lee-intro", o)
         self.assertIn("WAITING FOR YOU", o)

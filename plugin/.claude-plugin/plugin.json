@@ -1,8 +1,8 @@
 {
   "name": "ichabod",
   "displayName": "Ichabod",
-  "version": "0.5.3",
-  "description": "Your sales calls, read closely. Which deals are real, what nobody asked, and one thing to do better next time. Works with any recorder, and every fact it saves comes with the exact words. Free.",
+  "version": "0.6.0",
+  "description": "Your sales calls, read closely. Which deals are real, what nobody asked, and one thing to do better next time. Works with the recorder you have, and every fact it saves comes with the exact words. Free.",
   "author": {
     "name": "Mark Lerner"
   },

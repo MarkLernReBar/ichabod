@@ -26,3 +26,77 @@ SHAPES = {
 'md bold2':f"**Sam Ortiz:** {A}\n\n**Dana Reyes:** {B}",
 'meet api':{"transcriptEntries":[{"name":"conferenceRecords/1/transcripts/2/entries/3","participant":"conferenceRecords/1/participants/9","text":A,"languageCode":"en-US","startTime":"2026-12-21T15:00:03Z","endTime":"2026-12-21T15:00:08Z"},{"name":"conferenceRecords/1/transcripts/2/entries/4","participant":"conferenceRecords/1/participants/8","text":B,"startTime":"2026-12-21T15:00:09Z","endTime":"2026-12-21T15:00:15Z"}]},
 }
+
+
+def mcp(*texts, **more):
+    """An answer as MCP hands it over: a list of parts."""
+    import json
+    return dict({"content": [{"type": "text", "text": t if isinstance(t, str) else json.dumps(t)} for t in texts]}, **more)
+
+
+_said = f"Me: {A}\nThem: {B}\nMe: {C}"
+_fathom, _zoomed = SHAPES["fathom api"], SHAPES["zoom vtt"]
+_notes = "Summary\n\nSetup time worries them.\n\nDetails\n\nPilot: it went well.\nBudget: forty-one thousand is approved for this.\n\nSuggested next steps\n\nDana Reyes: Will read the contract."
+# What the recorders' connectors answer with. The fields named in their documents are used where there are any; how each one wraps or
+# words the rest isn't documented anywhere, so these are made up on that pattern. No live accounts.
+ANSWERS = {
+"fathom, get transcript": mcp(_fathom),
+"fathom, a line first": mcp("Transcript for recording 123:", _fathom),
+"fathom, text with links": mcp(f"[@0:03](https://fathom.video/share/x?timestamp=3) - **Sam Ortiz (Acme)**\n\n{A}\n\n[@0:09](https://fathom.video/share/x?timestamp=9) - **Dana Reyes**\n\n{B}\n\n[@0:20](https://fathom.video/share/x?timestamp=20) - **Sam Ortiz (Acme)**\n\n{C}"),
+"fathom, listed with its summary": {"items": [{"title": "Pilot", "recording_id": 123, "created_at": "2026-12-21T17:01:30Z", "recording_start_time": "2026-12-21T16:01:12Z", "calendar_invitees": [{"name": "Dana Reyes", "email": "dana@hartley.example", "is_external": True}], "default_summary": {"template_name": "general", "markdown_formatted": "## Summary\n" + "It went well. " * 40}, "action_items": [{"description": "Send the contract", "assignee": {"name": "Sam Ortiz"}}], **_fathom}], "limit": 10, "next_cursor": "eyJwYWdlX251bSI6Mn0="},
+"granola, one string": mcp({"meeting_id": "m1", "title": "Pilot", "transcript": _said, "total_chunks": 1, "next_offset": None}),
+"granola, one line": mcp({"id": "m1", "transcript": _said.replace("\n", "  ")}),
+"fireflies, get transcript": mcp(f"title: Pilot\nid: abc\n[00:03 - 00:08] Sam Ortiz: {A}\n[00:09 - 00:15] Dana Reyes: {B}\n[00:20 - 00:25] Sam Ortiz: {C}"),
+"fireflies, fetch": mcp({"id": "abc", "title": "Pilot", "date": 1797865200000, "summary": {"overview": "Setup time worries them. " * 30, "action_items": "**Sam Ortiz**\nSend the contract (00:20)"}, "sentences": [{"index": 0, "speaker_name": "Sam Ortiz", "text": A, "start_time": 3, "end_time": 8}, {"index": 1, "speaker_name": "Dana Reyes", "text": B, "start_time": 9, "end_time": 15}]}),
+"otter, fetch": mcp({"id": "ot1", "title": "Pilot", "text": f"Sam Ortiz  0:03\n{A}\n\nDana Reyes  0:09\n{B}\n\nSam Ortiz  0:20\n{C}", "summary": "They like it. " * 40, "url": "https://otter.example/u/ot1", "metadata": {"action_items": ["Send the contract"]}}),
+"zoom, recording resource": mcp({"meeting_uuid": "aB/+c==", "topic": "Pilot", "summary": "They like it. " * 60, "next_steps": [{"text": "Send the contract", "speaker": "Sam Ortiz", "start": 20}] * 30, "transcript": [{"speaker": "Sam Ortiz", "text": A, "start_time": "00:00:03"}, {"speaker": "Dana Reyes", "text": B, "start_time": "00:00:09"}]}),
+"zoom, a transcript file": mcp({"file_name": "Pilot.vtt", "content": _zoomed}),
+"gong, a page": mcp({"title": "Pilot", "started": "2026-12-21T15:00:00Z", "transcript": [{"speaker": "Sam Ortiz", "topic": "Intro", "text": A, "start": "0:03"}, {"speaker": "Dana Reyes", "topic": "Setup", "text": B, "start": "0:09"}], "has_more": False}),
+"teams, read by address": mcp(SHAPES["teams vtt"]),
+"meet, read from a drive": mcp({"fileContent": SHAPES["meet doc"]}),
+"meet, notes and transcript in one": f"Dec 21, 2026\n\n{_notes}\n\n\U0001F4D6 Transcript\n\n00:00:00\n\nSam Ortiz: {A}\nDana Reyes: {B}\n\n00:05:00\n\nSam Ortiz: {C}",
+"both kinds of content": dict(mcp("Done."), structuredContent=_fathom),
+"the parts alone": mcp(_fathom)["content"],
+"a string in result": {"result": _said},
+"a string of a string": __import__("json").dumps(__import__("json").dumps(_fathom)),
+"rpc": {"jsonrpc": "2.0", "id": 1, "result": mcp(_said)},
+"prose around it": "Here is the transcript you asked for.\n\n```json\n" + __import__("json").dumps(_fathom, indent=1) + "\n```\nLet me know what else you need.",
+"a resource": {"content": [{"type": "resource", "resource": {"uri": "x://1", "mimeType": "text/vtt", "text": _zoomed}}]},
+}
+SUMMARY = "is a summary"
+NONE = "has no transcript"
+MORE = "there is more"
+FAILED = "answered with an error"
+# ... and those that hold no call, with what has to be said about them
+REFUSED = {
+"fathom, get summary": (mcp({"summary": {"template_name": "general", "markdown_formatted": "## Summary\n\n**Pilot**: it went well.\n\n**Budget**: forty-one thousand is approved.\n\n## Next steps\n\n- **Sam Ortiz**: Send the contract"}}), SUMMARY),
+"fathom, the same as text": ("# Meeting Purpose\n\nReview the pilot.\n\n## Key Takeaways\n\n- **Setup:** it took them four months last time.\n- **Budget:** forty-one thousand is approved for this.", SUMMARY),
+"fathom, listed without": ({"items": [{"title": "Pilot", "recording_id": 1, "transcript": None, "default_summary": {"markdown_formatted": "It went well. " * 30}}]}, NONE),
+"fathom, empty": (mcp({"transcript": []}), NONE),
+"granola, get meetings": (mcp({"meetings": [{"id": "m1", "title": "Pilot", "notes": "Setup time worries them. " * 20, "summary": "They like it. " * 20}]}), SUMMARY),
+"granola, first of two pages": (mcp({"meeting_id": "m1", "transcript": _said, "total_chunks": 2, "next_offset": 40000}), MORE),
+"granola, the same in words": (mcp(f"total_chunks: 2\nnext_offset: 40000\n{_said}"), MORE),
+"granola, no plan for it": (mcp("Transcripts are only available to paid Granola tiers. Upgrade your plan to read the transcript of any meeting, then try this tool again later.", isError=True), FAILED),
+"fireflies, get summary": (mcp({"id": "abc", "title": "Pilot", "summary": {"keywords": ["pilot"], "overview": "Setup time worries them. " * 20, "shorthand_bullet": "**Setup** (00:09): four months"}}), SUMMARY),
+"fireflies, api summary": ({"data": {"transcript": {"title": "Pilot", "summary": {"overview": "Setup time worries them. " * 20}}}}, SUMMARY),
+"fireflies, nothing said": ({"data": {"transcript": {"title": "Pilot", "sentences": None, "summary": {"overview": "x " * 90}}}}, NONE),
+"otter, search": (mcp({"results": [{"id": "ot1", "title": "Pilot", "summary": "They like it. " * 20, "outline": "Setup, then price. " * 10}], "next_cursor": None}), SUMMARY),
+"zoom, assets": (mcp({"meeting_uuid": "u", "meeting_summary": {"summary_overview": "They like it. " * 30, "next_steps": ["Send the contract"]}, "recordings": []}), SUMMARY),
+"zoom, next steps only": (mcp({"next_steps": [{"text": "Send the contract", "speaker": "Sam Ortiz", "start": 20}] * 3, "summary": "They like it. " * 9}), SUMMARY),
+"gong, an answer": (mcp({"answer": "The buyer is worried about how long the setup takes. " * 5, "sources": []}), SUMMARY),
+"gong, first page": (mcp({"title": "Pilot", "transcript": [{"speaker": "Sam Ortiz", "text": A}, {"speaker": "Dana Reyes", "text": B}], "pagination": {"has_more": True}}), MORE),
+"meet, notes alone": (_notes, SUMMARY),
+"an error": ({"error": {"code": 403, "message": "You don't have access to this recording, ask its owner to share it with you first. " * 3}}, FAILED),
+"cut short by the client": ("The answer was truncated to fit.\n" + __import__("json").dumps(_fathom), MORE),
+}
+# lists of calls: what comes back, the ids to find in it, and whether another page follows
+LISTS = {
+"fathom": (mcp({"items": [{"title": "Pilot", "recording_id": 1, "created_at": "2026-12-21T17:01:30Z", "calendar_invitees": [{"name": "Dana", "id": 9, "title": "VP"}]}, {"title": "Vans", "recording_id": 2, "created_at": "2026-12-20T17:01:30Z"}], "next_cursor": "abc"}), ["1", "2"], True),
+"granola": (mcp({"meetings": [{"id": "m1", "title": "Pilot", "date": "Dec 21, 2026 3:00 PM"}], "folders": [{"id": "f", "title": "Sales"}], "next_cursor": None}), ["m1"], False),
+"fireflies": ([{"id": "abc", "title": "Pilot", "date": 1797865200000, "summary": {"overview": "x"}}], ["abc"], False),
+"otter, stopped early": ({"results": [{"id": "ot1", "title": "Pilot", "start_time": "2026-12-21T15:00:00Z"}], "pagination_completion_reason": "time_limit"}, ["ot1"], True),
+"otter, all of it": ({"results": [{"id": "ot1", "title": "Pilot"}], "pagination_completion_reason": "all_results_returned"}, ["ot1"], False),
+"zoom": (mcp({"from": "2026-12-01", "next_page_token": "", "meetings": [{"uuid": "aB/+c==", "id": 555, "topic": "Weekly", "start_time": "2026-12-21T15:00:00Z", "recording_files": [{"id": "r", "file_type": "TRANSCRIPT"}]}, {"uuid": "dE==", "id": 555, "topic": "Weekly", "start_time": "2026-12-14T15:00:00Z"}]}), ["aB/+c==", "dE=="], False),
+"a drive": ({"files": [{"id": "d1", "name": "Pilot - Transcript", "createdTime": "2026-12-21T16:00:00Z"}], "nextPageToken": "t"}, ["d1"], True),
+"nothing": (mcp({"items": [], "next_cursor": None}), [], False),
+}
