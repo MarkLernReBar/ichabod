@@ -89,7 +89,7 @@ class Import(Base):
     def test_a_caller_known_by_a_number_or_one_word(self):
         """On real calls pasted in these layouts, the words of "12125550101" went to whoever spoke before, without a warning."""
         said = ["hi thanks for making the time", "sure we looked at a few others", "who else is involved", "am not sure about that", "can you send it by friday", "yeah that works for us", "great thank you", "we have forty trucks in ohio", "ok and what does it cost"]
-        for f in ("| {w} | {c} | {x} |\n", "{w}\t{x}\n", "{c}\n{w}\n{x}\n", "[{w}] {x}\n", "{w}: {c} {x}\n", "### {w}\n{x}\n\n", "**{w}**\n{x}\n\n", "{w}\n{x}\n\n"):
+        for f in ("| {w} | {c} | {x} |\n", "{w}\t{x}\n", "{c}\n{w}\n{x}\n", "[{w}] {x}\n", "{w}: {c} {x}\n", "### {w}\n{x}\n\n", "**{w}**\n{x}\n\n", "{w}\n{x}\n\n", "{w}\n\n{x}\n\n", "{w} - {x}\n"):
             write = lambda T: "".join(f.format(w=w, x=x, c=f"0:{5 + 5 * i:02}") for i, (w, x) in enumerate(T))
             for who in ("12125550101", "+1 (212) 555-0101", "dana", "iPhone"):
                 T = [(("Sam Ortiz", "Priya Nair", who)[i % 3], x) for i, x in enumerate(said)]
@@ -102,6 +102,14 @@ class Import(Base):
                 self.assertTrue([(x["who"], x["text"]) for x in c["turns"]] == T or "iPhone" in "".join(w for w in c["warn"] if w.startswith("May also")))
         c = transcripts.parse("Sam Ortiz: 0:03 hi dana\nDana Reyes: 0:09 am not sure i have long\n")
         self.assertEqual([(x["who"], x["t"], x["text"]) for x in c["turns"]], [("Sam Ortiz", 3, "hi dana"), ("Dana Reyes", 9, "am not sure i have long")])
+
+    def test_a_name_between_empty_lines(self):
+        """How some web pages paste. A short answer said again and again is no speaker, and neither is "Yeah, I"."""
+        T = [("Sam Ortiz", "Yeah, I"), ("Dana Reyes", "great"), ("iPhone", "who else is involved in this"), ("Sam Ortiz", "great"), ("iPhone", "we have forty trucks"), ("Dana Reyes", "exactly"), ("Sam Ortiz", "Yeah, I"),
+             ("iPhone", "what does it cost"), ("Dana Reyes", "great"), ("Sam Ortiz", "exactly"), ("iPhone", "it is slow. We load at night"), ("Dana Reyes", "i think so")]
+        for gap in ("\n\n", "\n"):
+            c = transcripts.parse("".join(f"{w}{gap}{x}\n\n" for w, x in T))
+            self.assertEqual([(x["who"], x["text"]) for x in c["turns"]], T)
 
     def test_notes_after_a_call_are_not_said_on_it(self):
         c = transcripts.parse("".join(f"### {w}\n{x}\n\n" for w, _, x in self.TURNS) + "### Action items\nSam sends the contract.\n")

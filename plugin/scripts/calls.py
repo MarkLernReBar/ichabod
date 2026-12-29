@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import handoff, transcripts
 
-VERSION = "0.6.2"
+VERSION = "0.6.3"
 FIELDS = {
     "pain": "What is wrong today, in their words",
     "impact": "What it costs them, or what fixing it is worth",

@@ -1140,6 +1140,10 @@ LISTS = re.compile(r"(?:owners?|assignees?|assigned to|tasks?|action items?|acti
 SPEECH = re.compile(r"[?？؟¿]|\b(?:i|im|ill|id|ive|we|were|well|weve|you|youre|your|me|my|our|us|yeah|yes|yep|no|ok|okay|thanks|thank|hi|hello|hey|sure|right|great|lets)\b", re.I)
 
 
+def passed_over(names):
+    return f"May also be somebody's name, but read as part of what the one before said: {', '.join(list(dict.fromkeys(names))[:6])}"
+
+
 def laid_out(L):
     """The turns of a transcript that keeps to one layout from its first turn to its last, whichever that is, and what to say about it. Or None.
     Only asked where nothing else could tell the voices apart, so it has to be sure: a layout fits nearly every line, the names look like names and take turns, and what stands beside them is talk, not a plan, a log or notes."""
@@ -1212,7 +1216,7 @@ def laid_out(L):
         if over:
             warn.append(f"Left out, as notes that nobody said: \"{over[:80]}\"")
         if odd:
-            warn.append(f"May also be somebody's name, but read as part of what the one before said: {', '.join(dict.fromkeys(odd[:6]))}")
+            warn.append(passed_over(odd))
         share = sum(n[w] > 1 or sure(w) for w in who) / len(who), sum(sure(x[2]) for x in T) / len(T)
         return (round(share[1], 1), -len(who) / len(T), len(T)), out, warn
 
@@ -1240,11 +1244,26 @@ def laid_out(L):
         full = lambda w: sure(w) and (" " in w and not CONTACT.fullmatch(w)) or role(w)
         found.append(judge([(i, None, l.rstrip(": "), "") for i, (l, big, _) in enumerate(rows) if big and name(i)], False, marked=True))  # "### Dana Reyes"
     if not clocks and not found[-1]:
-        opens = lambda i: rows[i][2] and i + 1 < len(rows) and not rows[i + 1][2] and len(rows[i][0].split()) < 4 and not SPEECH.search(rows[i][0])  # a word or a number that stands where the names do
-        T = [(i, None, l.rstrip(": "), "", new) for i, (l, _, new) in enumerate(rows) if name(i) and (full(l.rstrip(": ")) or opens(i))]
+        apart = sum(r[2] for r in rows) > .9 * len(rows)  # an empty line after every line, also between a name and the words
+        at, doubt = {}, []
+        for i, (l, _, new) in enumerate(rows):
+            if new and name(i) and not SPEECH.search(l):
+                at.setdefault(l.rstrip(": "), []).append(i)
+        names = {w for w in at if full(w)}
+        near = lambda i, W: 0 <= i < len(rows) and rows[i][0].rstrip(": ") in W
+        for w, I in at.items():  # a word or a number that stands where the names do: never beside one of them, always with words under it
+            if w not in names and len(w.split()) < 4:
+                fit = sum(i + 1 < len(rows) and (apart or not rows[i + 1][2]) and not near(i - 1, names) and not near(i + 1, names) for i in I)
+                if fit >= .9 * len(I):
+                    names = names | {w}
+                elif len(I) > 2 and fit > len(I) / 2:
+                    doubt.append(w)
+        T = [(i, None, l.rstrip(": "), "", new) for i, (l, _, new) in enumerate(rows) if name(i) and l.rstrip(": ") in names]
         after = {x[2] for x in T if x[4]}
         first = next((x[0] for x in T if x[4]), 0)
         found.append(judge([x for x in T if x[4] or x[0] < first and x[2] in after and T[-1][0] > first], False, marked=True))  # a full name alone, after a gap: under a title there may be none
+        if found[-1] and doubt:
+            found[-1][2].append(passed_over(doubt))
     got = [x for x in found if x]
     return max(got, key=lambda x: x[0])[1:] if got else None
 
@@ -1375,18 +1394,21 @@ def lines(s, call):
         if len(set(P[1::2])) > 1:
             call["turns"] = [{"t": None, "end": None, "who": w, "text": x} for w, x in zip(P[1::2], P[2::2])]
     if not call["turns"]:  # "PS - hi Colin", as people type it
-        got = [re.match(r"^\s*(\S[^\n]{0,29}?)\s+[-–—]\s+(\S.*)$", l) for l in L]
-        n = {}
-        for m in got:
-            if m and name_like(m[1]):
-                n[m[1]] = n.get(m[1], 0) + 1
-        voices = {k for k, v in n.items() if v > 1}
+        got = [re.match(r"^\s*(\S[^\n]{0,59}?)\s+[-–—]\s+(\S.*)$", l) for l in L]
+        n = collections.Counter(m[1] for m in got if m)
+        voices = {k for k, v in n.items() if v > 1 and name_like(k) and len(k) <= 30}
+        rest = {k for k in n if k not in voices and k.split()[0].lower() not in NOT_NAMES | OPENERS and len(k.split()) <= 6}
+        if voices and sum(map(bool, got)) >= .8 * sum(bool(l.strip()) for l in L):  # a turn to a line, each with its name in front
+            voices |= {k for k in rest if CONTACT.fullmatch(k) or surely(k) and " " in k or n[k] > 2 and maybe(k) and not SPEECH.search(k)}
+        rest = [k for k in rest - voices if maybe(k) and (n[k] > 1 or len(k.split()) < 3) and not SPEECH.search(k)]
         if 2 <= len(voices) <= 12 and got and sum(n[k] for k in voices) >= .5 * sum(bool(l.strip()) for l in L):
             for l, m in zip(L, got):
                 if m and m[1] in voices:
                     call["turns"].append({"t": None, "end": None, "who": m[1], "text": m[2]})
                 elif l.strip() and call["turns"]:
                     call["turns"][-1]["text"] += " " + l.strip()
+            if rest:
+                call.setdefault("warn", []).append(passed_over(rest))
     if not call["turns"] and words(s) > 20:
         for p in re.split(r"\n\s*\n", s):
             call["turns"].append({"t": None, "end": None, "who": "", "text": " ".join(p.split())})
