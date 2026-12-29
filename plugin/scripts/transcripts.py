@@ -1140,6 +1140,15 @@ LISTS = re.compile(r"(?:owners?|assignees?|assigned to|tasks?|action items?|acti
 SPEECH = re.compile(r"[?？؟¿]|\b(?:i|im|ill|id|ive|we|were|well|weve|you|youre|your|me|my|our|us|yeah|yes|yep|no|ok|okay|thanks|thank|hi|hello|hey|sure|right|great|lets)\b", re.I)
 
 
+def talked(said):
+    """Are these the words of people talking, and not a plan, a log or what somebody wrote about each of them?"""
+    said = [re.sub(r"['’]", "", x) for x in said if x.strip()]
+    english = len(re.findall(r"\b(?:the|and|to|of|is|for|a|in|it|that|with)\b", " ".join(said), re.I)) * 25 > sum(map(words, said))
+    if sum(bool(SPEECH.search(x)) for x in said) < (.3 * len(said) if english else 1 if not CJK_SAID.search("".join(said)) else 0):
+        return False
+    return sum(bool(re.match(r"(?:wants|asked|asks|will|sent|shared|called|booked|said|says|needs)\b", x, re.I)) for x in said) <= .3 * len(said)
+
+
 def passed_over(names):
     return f"May also be somebody's name, but read as part of what the one before said: {', '.join(list(dict.fromkeys(names))[:6])}"
 
@@ -1207,11 +1216,8 @@ def laid_out(L):
         said = [re.sub(r"['’]", "", x["text"]) for x in out if x["text"].strip()]
         if not clock and sum(bool(re.match(rf"{BARE}(?!\S)", x)) for x in said) > len(said) / 2:
             return None  # the layout that knows the times is the one
-        english = len(re.findall(r"\b(?:the|and|to|of|is|for|a|in|it|that|with)\b", " ".join(said), re.I)) * 25 > sum(map(words, said))
-        if sum(bool(SPEECH.search(x)) for x in said) < (.3 * len(said) if english else 1 if not CJK_SAID.search("".join(said)) else 0):
+        if not talked(said):
             return None
-        if sum(bool(re.match(r"(?:wants|asked|asks|will|sent|shared|called|booked|said|says|needs)\b", x, re.I)) for x in said) > .3 * len(said):
-            return None  # what somebody wrote about each of them
         warn = [] if clock and not odd or all(" " in w and sure(w) for w in who) and not odd else [f"AN UNUSUAL LAYOUT, read as {', '.join(list(dict.fromkeys(x['who'] for x in out))[:6])} taking turns. Read the first lines, to see that each has their own words"]
         if over:
             warn.append(f"Left out, as notes that nobody said: \"{over[:80]}\"")
@@ -1400,8 +1406,8 @@ def lines(s, call):
         rest = {k for k in n if k not in voices and k.split()[0].lower() not in NOT_NAMES | OPENERS and len(k.split()) <= 6}
         if voices and sum(map(bool, got)) >= .8 * sum(bool(l.strip()) for l in L):  # a turn to a line, each with its name in front
             voices |= {k for k in rest if CONTACT.fullmatch(k) or surely(k) and " " in k or n[k] > 2 and maybe(k) and not SPEECH.search(k)}
-        rest = [k for k in rest - voices if maybe(k) and (n[k] > 1 or len(k.split()) < 3) and not SPEECH.search(k)]
-        if 2 <= len(voices) <= 12 and got and sum(n[k] for k in voices) >= .5 * sum(bool(l.strip()) for l in L):
+        rest = [k for k in rest - voices if (maybe(k) or CONTACT.fullmatch(k)) and (n[k] > 1 or len(k.split()) < 3) and not SPEECH.search(k)]
+        if 2 <= len(voices) <= 12 and talked([m[2] for m in got if m and m[1] in voices]) and not all(w.lower() in TOPICAL for k in voices for w in k.split()) and sum(n[k] for k in voices) >= .5 * sum(bool(l.strip()) for l in L):
             for l, m in zip(L, got):
                 if m and m[1] in voices:
                     call["turns"].append({"t": None, "end": None, "who": m[1], "text": m[2]})

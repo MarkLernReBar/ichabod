@@ -70,6 +70,10 @@ class Import(Base):
                     "| Owner | Task |\n|---|---|\n| Sam | Send the contract |\n| Dana | Ask the CFO |\n| Sam | Book the engineers |\n| Dana | Reply to legal |\n",
                     "### Pricing\nThey like it.\n### Setup\nFour months.\n### Pricing\nForty thousand.\n### Setup\nPhased.\n",
                     "0:00 - Intro - they greet\n3:10 - Pricing - forty thousand\n12:40 - Setup - four months\n20:00 - Pricing - agreed\n25:00 - Setup - phased\n",
+                    "Pricing - forty thousand\nSetup - four months\nPricing - agreed on a cap\nSetup - phased\nRisks - the winter\n",
+                    "Acme Corp - wants a pilot in March\nHartley Haulage - waiting on the CFO\nAcme Corp - legal has the paper\nNorth Freight - lost to a rival\nHartley Haulage - asked for references\n",
+                    "Sam - send the contract\nDana - ask the CFO\nSam - book the engineers\nDana - reply to legal\n",
+                    "12125550101 - left a message\nSales - call back Monday\n12125550101 - wants a demo\nSales - send the deck\n",
                     "Monday\t9:00\tDemo\nTuesday\t10:00\tReview\nMonday\t11:00\tCall\nTuesday\t12:00\tLunch\n"):
             with self.subTest(raw[:20]):
                 try:
