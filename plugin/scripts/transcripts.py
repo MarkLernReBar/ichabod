@@ -1163,7 +1163,7 @@ def laid_out(L):
         else:
             gap = gap or not l.strip()
     sure = lambda who: surely(who) and not all(w in TOPICAL for w in who.lower().split())
-    may = lambda who: maybe(who) and not re.search(r"[?!。！？]|\. (?!\w+$)", who) and not all(w in TOPICAL | OPENERS for w in who.lower().split())
+    may = lambda who: (maybe(who) or bool(CONTACT.fullmatch(who)) and not re.match(r"20\d\d[-. ]\d", who)) and not re.search(r"[?!。！？]|\. (?!\w+$)", who) and not all(w in TOPICAL | OPENERS for w in who.lower().split())
     role = lambda who: who.lower() in OURS | THEIRS
 
     def judge(T, whole, skip=(), marked=False):
@@ -1201,6 +1201,8 @@ def laid_out(L):
         if sum(bool(x["text"].strip()) for x in out) < .8 * len(out):
             return None
         said = [re.sub(r"['’]", "", x["text"]) for x in out if x["text"].strip()]
+        if not clock and sum(bool(re.match(rf"{BARE}(?!\S)", x)) for x in said) > len(said) / 2:
+            return None  # the layout that knows the times is the one
         english = len(re.findall(r"\b(?:the|and|to|of|is|for|a|in|it|that|with)\b", " ".join(said), re.I)) * 25 > sum(map(words, said))
         if sum(bool(SPEECH.search(x)) for x in said) < (.3 * len(said) if english else 1 if not CJK_SAID.search("".join(said)) else 0):
             return None
@@ -1220,8 +1222,11 @@ def laid_out(L):
             m = rx.fullmatch(l)
             if m:
                 g = [x for x in m.groups() if x is not None]
-                T.append((i, seconds(g[k.index("t")]) if "t" in k else None, g[k.index("n")].strip(), g[len(k)] if whole else ""))
-        return T
+                T.append((i, g[k.index("t")] if "t" in k else None, g[k.index("n")].strip(), g[len(k)] if whole else ""))
+        half = [re.fullmatch(r"(.*\d)\s?([AaPp][Mm])", x[1] or "") for x in T]
+        if whole and 0 < sum(map(bool, half)) < len(T) / 2:  # "0:09 am not sure": only a few have it, so it was said
+            T = [(x[0], h[1], x[2], f"{h[2]} {x[3]}") if h else x for x, h in zip(T, half)]
+        return [(i, None if t is None else seconds(t), who, said) for i, t, who, said in T]
 
     stamp = [re.fullmatch(BARE, l) for l, _, _ in rows]
     name = lambda i: 0 <= i < len(rows) and not stamp[i] and len(rows[i][0]) <= 60 and may(rows[i][0].rstrip(":"))
@@ -1234,7 +1239,9 @@ def laid_out(L):
     if not clocks:
         full = lambda w: sure(w) and (" " in w and not CONTACT.fullmatch(w)) or role(w)
         found.append(judge([(i, None, l.rstrip(": "), "") for i, (l, big, _) in enumerate(rows) if big and name(i)], False, marked=True))  # "### Dana Reyes"
-        T = [(i, None, l.rstrip(": "), "", new) for i, (l, _, new) in enumerate(rows) if name(i) and full(l.rstrip(": "))]
+    if not clocks and not found[-1]:
+        opens = lambda i: rows[i][2] and i + 1 < len(rows) and not rows[i + 1][2] and len(rows[i][0].split()) < 4 and not SPEECH.search(rows[i][0])  # a word or a number that stands where the names do
+        T = [(i, None, l.rstrip(": "), "", new) for i, (l, _, new) in enumerate(rows) if name(i) and (full(l.rstrip(": ")) or opens(i))]
         after = {x[2] for x in T if x[4]}
         first = next((x[0] for x in T if x[4]), 0)
         found.append(judge([x for x in T if x[4] or x[0] < first and x[2] in after and T[-1][0] > first], False, marked=True))  # a full name alone, after a gap: under a title there may be none
@@ -1344,6 +1351,13 @@ def lines(s, call):
         if T and (len(V) < 2 or inside or len(T[0]) > 1.5 * len(call["turns"])):
             call["turns"], first, head = T[0], first or 0, None
             call["warn"] = [w for w in call.get("warn", []) if w.startswith("Left out")] + T[1]
+        elif inside and len(V) > 1:  # too short to be sure of a layout, but the times are times
+            cut = [re.match(rf"[\[(]?(\d+(?::\d\d)+)[\])]?\s+", x["text"]) for x in call["turns"]]
+            at = [secs(m[1])[0] for m in cut if m]
+            if at == sorted(at) and all(x["t"] is None for x in call["turns"]):
+                for x, m in zip(call["turns"], cut):
+                    if m:
+                        x["t"], x["text"] = secs(m[1])[0], x["text"][m.end():]
     n = [x["who"] for x in call["turns"]]
     talk = len(set(n)) > 1 and len(n) > len(set(n))  # somebody speaks again after somebody else
     full = [l for l in L if l.strip()]
