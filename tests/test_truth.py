@@ -143,6 +143,17 @@ class Truth(Base):
             self.assertFalse(taken, q)
             self.assertIn("leaves out a word that turns it round", o)
 
+    def test_words_that_both_sides_said(self):
+        """ "And Priya signs it?" "Priya signs it." was put down as only our word."""
+        self.start()
+        talk = [(SAM, 1, "And Priya signs it?"), (DANA, 6, "Priya signs it. She likes the plan."), (SAM, 12, "I'll send the contract."), (DANA, 18, "I'll send the contract back on Friday.")]
+        i, _ = self.call(talk, facts=[{"field": "approver", "value": "Priya", "quote": "Priya signs it"}], next_steps=[{"who": "us", "what": "Send the contract", "quote": "I'll send the contract"}, {"who": "them", "what": "Send it back", "quote": "I'll send the contract"}])
+        n = C.Book(self.d).notes[i]
+        self.assertEqual([(x["line"], x["side"]) for x in n["facts"] + n["next_steps"]], [(2, "them"), (3, "us"), (4, "them")])
+        talk[1] = (DANA, 6, "I doubt Priya signs it.")  # their words turn it round: then it is still only ours
+        i, _ = self.call(talk, title="Hartley two", facts=[{"field": "approver", "value": "Priya", "quote": "Priya signs it"}])
+        self.assertEqual(C.Book(self.d).notes[i]["facts"][0]["side"], "us")
+
     def test_quotes_that_hold(self):
         for q, *said in (("we can meet on the sixth", "No, we can meet on the sixth."), ("Priya signs everything", "We don't need the board because Priya signs everything."), ("we will sign in January", "There's no doubt we will sign in January."),
                          ("sign in January", "I can't wait to sign in January."), ("we will sign in January", "That's not a problem, we will sign in January."), ("Priya signs anything", "I'm not sure about the date but Priya signs anything over twenty."),

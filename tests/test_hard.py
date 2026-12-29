@@ -445,6 +445,19 @@ class Folder(Base):
         self.assertIn("Settled on Hartley fleet, on your word", self.ok("done", "Hartley", "price too"))
         self.assertFalse(left())
 
+    def test_a_promise_ticked_off_in_other_words(self):
+        self.start()
+        q = "I'll send the contract on Thursday"
+        self.one(facts=[], topics=[], next_steps=[{"who": "us", "what": "Send the summary", "quote": q}, {"who": "us", "what": "Set up a live PeopleTree link", "quote": q}, {"who": "them", "what": "Show the summary to Paul", "quote": q}])
+        e = self.no("done", "Hartley", "the brochure")
+        for w in ("open, ours: Send the summary", "open, theirs: Show the summary to Paul"):
+            self.assertIn(w, e)
+        self.assertIn("Done: Send the summary", self.ok("done", "Hartley", "sent the summary"))
+        for again in ("sent the summary", "summary"):  # said twice, it must not tick off what the buyer does with it
+            self.assertIn("Show the summary to Paul", self.no("done", "Hartley", again))
+        self.assertIn("Done: Set up a live PeopleTree link", self.ok("done", "Hartley", "live link"))
+        self.assertIn("Done, by them: Show the summary to Paul", self.ok("done", "Hartley", "Show the summary to Paul"))
+
     def test_words_that_fit_a_promise_and_a_worry(self):
         self.start()
         i = self.one(facts=[], topics=[{"type": "price", "about": "price", "quote": "last time this took us four months", "handled": False}],
@@ -452,7 +465,7 @@ class Folder(Base):
         f = os.path.join(self.d, "notes", i + ".json")
         was = read(f)
         e = self.no("done", "Hartley", "price")
-        for w in ("fits 3 things", "nothing was changed", "step: Send a price for ten (" + i, "worry: price (" + i):
+        for w in ("fits 3 things", "nothing was changed", "step, ours: Send a price for ten (" + i, "worry: price (" + i):
             self.assertIn(w, e)
         self.assertIn("fits 2 things", self.no("done", "Hartley", "price", "--step"))
         self.assertEqual(read(f), was)
@@ -490,7 +503,7 @@ class Folder(Base):
         self.down(db, other)
         self.ok("done", "Hartley fleet", "too dear")
         self.assertEqual(left(), [False, True])
-        self.assertIn("too dear. 1 call, 2 deals worth no amounts, left unanswered 1 time", self.ok("said"))
+        self.assertIn("too dear. 1 call, 2 deals, left unanswered 1 time", self.ok("said"))
         self.up(db)
         self.d = home  # the other session settles the other one meanwhile
         self.ok("done", "Hartley cards", "too dear")

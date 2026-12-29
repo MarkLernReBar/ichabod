@@ -5,13 +5,13 @@ A folder of text files: calls.json (your team, what to look for), calls/ (one tr
 notes/ (what was made of each call, every claim tied to a line of it) and deals.jsonl (deals, change by change).
 The folder can live in the database of a private Claude page instead: see cloud.py.
 Python 3.8+, standard library only. It opens no network connection."""
-import argparse, collections, contextlib, copy, csv, hashlib, io, json, os, re, shutil, statistics, sys, time, unicodedata
+import argparse, collections, contextlib, copy, csv, hashlib, io, itertools, json, os, re, shutil, statistics, sys, time, unicodedata
 from datetime import date, datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import handoff, transcripts
 
-VERSION = "0.6.1"
+VERSION = "0.6.2"
 FIELDS = {
     "pain": "What is wrong today, in their words",
     "impact": "What it costs them, or what fixing it is worth",
@@ -534,11 +534,16 @@ def lines(c):
 
 
 def locate(c, quote):
-    """(line number, turn) where these words were said, or None. '...' may join pieces said by one person."""
+    """(line number, turn) where these words were first said, or None."""
+    return next(said_at(c, quote), None)
+
+
+def said_at(c, quote):
+    """Every (line number, turn) where these words were said. '...' may join pieces said by one person."""
     parts = [norm(p) for p in re.split(r"\.\.\.|…", str(quote))]
     parts = [p for p in parts if p]
     if not parts or sum(len(p.split()) for p in parts) < 2 and len("".join(parts)) < 4:
-        return None
+        return
     T = c["turns"]
     J = lines(c)
     for i, x in enumerate(T):
@@ -556,8 +561,20 @@ def locate(c, quote):
                 break
             pos = at + len(p)
         else:
-            return i + 1, x
-    return None
+            yield i + 1, x
+
+
+def best(c, quote, side):
+    """Where these words were said, for a claim that rests on this side: "And Paul signs it?" "Paul signs it." is the buyer's word, though we said it first."""
+    H, S = list(itertools.islice(said_at(c, quote), 20)), sides(c)
+    if len(H) < 2 or side not in {S.get(x["who"]) for _, x in H}:
+        return H[0] if H else None
+
+    def rank(h):
+        k = Cut(c, quote, h[0])
+        asked = "it is a question" in k.near and "?" not in quote
+        return bool(k.bad), asked, S.get(h[1]["who"]) != side
+    return min(H, key=rank)
 
 
 NOT = set("not never no cant cannot dont doesnt didnt wont wouldnt couldnt shouldnt isnt arent wasnt werent havent hasnt hadnt aint nobody nothing without unless neither nor hardly".split())
@@ -729,13 +746,13 @@ def check_note(b, c, n):
     """The note with every quote tied to its line. All problems at once, so one correction is enough."""
     bad, S = [], sides(c)
 
-    def tie(x, where, need=True):
+    def tie(x, where, need=True, by="them"):
         q = x.get("quote")
         if not q:
             if need:
                 bad.append(f"{where}: needs a quote")
             return
-        hit = locate(c, q)
+        hit = best(c, q, by)
         if not hit:
             two = over_two(c, q)
             if two:
@@ -793,7 +810,7 @@ def check_note(b, c, n):
             bad.append(f"{w}: {e}")
         if not (x.get("if") in (None, False) or isinstance(x["if"], str)):
             bad.append(f"{w}: if is what it hangs on, in a few words, or left out")
-        tie(x, w)
+        tie(x, w, by=x.get("who"))
     for i, x in enumerate(n["scores"], 1):
         w = f"scores {i}" + (f" ({x['key']}: {b.card[x['key']]})" if x.get("key") in b.card else "")
         if x.get("key") not in b.card:
@@ -805,13 +822,13 @@ def check_note(b, c, n):
         if x.get("score") in (1, 2) and not x.get("quote"):
             bad.append(f"{w}: a {x['score']} needs a quote. Only a 0 can go without")
         else:
-            tie(x, w, need=x.get("score") != 0)
+            tie(x, w, need=x.get("score") != 0, by="us")
     if len({x.get("key") for x in n["scores"]}) < len(n["scores"]):
         bad.append("scores: one per key")
     for i, x in enumerate(n["moments"], 1):
         if not x.get("tag"):
             bad.append(f"moments {i}: tag missing")
-        tie(x, f"moments {i}")
+        tie(x, f"moments {i}", by=None)
     for i, x in enumerate(n["suggest"], 1):
         if x.get("set") not in ("stage", "amount", "close", "contact") or x.get("to") in (None, ""):
             bad.append(f"suggest {i}: set is stage, amount, close or contact, and to is the new value")
@@ -1930,6 +1947,10 @@ def cmd_note(a, b):
         if x["side"] != "them":
             print(f"NOT SUGGESTED, {x['set']} to {x['to']}: only we said it. If the buyer agreed, quote the buyer")
             continue
+        with contextlib.suppress(Oops):  # an amount in no plain money is shown as it was said
+            v = deal_value(x["set"], x["to"])
+            if every and all(norm(str(b.deals[i].get(x["set"], ""))) == norm(str(v)) for i in x.get("deal") or every):
+                continue  # it is so already
         print(f"SUGGEST {x['set']} to {x['to']}: {x['who_said']} said \"{x['quote']}\"" + (f". It hangs on something ({condition(x)}): say so when you offer it" if condition(x) else ""))
 
 
@@ -2105,6 +2126,12 @@ def cmd_done(a, b):
         print(f"{d['name']}: the calls' {norm(a.what)} ({', '.join(shown(b, d, x['set'], x['to']) for _, x in said)}) won't be proposed again")
         return
     on = str(day(a.on)) if a.on else str(today())
+    every = {(x["who"], norm(x["what"])): (n, x) for _, n in C for x in n["next_steps"]}
+    if not steps and not fears and not a.worry:  # "sent" for "Send the contract", "live link" for "a live PeopleTree link"
+        steps = [h for h in ((n, x) for _, n in C for x in n["next_steps"] if not x.get("done")) if stems(a.what) and stems(a.what) <= stems(h[1]["what"])]
+    past = [x for _, x in every.values() if x.get("done") and stems(a.what) <= stems(x["what"])]
+    if past and steps and not any(norm(a.what) == norm(x["what"]) for _, x in steps):  # said twice, "I sent the summary" must not tick off what they do with it
+        raise Oops(f"already done on {d['name']}: " + "; ".join(f"{x['what']} ({x['done']})" for x in past[:3]) + ". Nothing was changed. Still open, if you meant one of these, in its full words:" + "".join(f"\n  {'ours' if x['who'] == 'us' else 'theirs'}: {x['what']}" for _, x in steps))
     once = len(steps) + len(fears) == 1
     if len(steps) > 1 and not fears and len({(x["who"], norm(x["what"])) for _, x in steps}) == 1:
         k = {c["id"]: k for k, (c, _) in enumerate(C)}
@@ -2113,16 +2140,22 @@ def cmd_done(a, b):
     if not once:
         if not steps and not fears:
             f = next((f for f in state(b, d)["against"] if norm(a.what) == norm(f)), None)
-            raise Oops(f"no open step or worry on {d['name']} matching '{a.what}'" + (f". What the buyer said on {f} stands until they say otherwise on a call. If you heard it settled: heard '{d['name']}' '<their words>' --who '<name>' --settles {f}" if f else ""))
+            raise Oops(f"no open step or worry on {d['name']} matching '{a.what}'" + (f". What the buyer said on {f} stands until they say otherwise on a call. If you heard it settled: heard '{d['name']}' '<their words>' --who '<name>' --settles {f}" if f else "")
+                       + "".join(f"\n  {'already done' if x.get('done') else 'open, ours' if x['who'] == 'us' else 'open, theirs'}: {x['what']}" for _, x in sorted(every.values(), key=lambda h: bool(h[1].get("done")))[:8]))
         raise Oops(f"'{a.what}' fits {len(steps) + len(fears)} things on {d['name']}, so nothing was changed. Which one? Use more of its words, --step or --worry, or --call <call>:"
-                   + "".join(f"\n  step: {x['what']} ({n['call']})" for n, x in steps) + "".join(f"\n  worry: {x['about']} ({n['call']})" for n, x in fears))
+                   + "".join(f"\n  step, {'ours' if x['who'] == 'us' else 'theirs'}: {x['what']} ({n['call']})" for n, x in steps) + "".join(f"\n  worry: {x['about']} ({n['call']})" for n, x in fears))
     if steps:
         for n, x in steps:
             finish_step(b, b.notes[n["call"]], x, on)
-        print(f"Done: {x['what']}")
+        print(f"Done{'' if x['who'] == 'us' else ', by them'}: {x['what']}")
         return
     settle(b, d, *fears[0], on)
     print(f"Settled on {d['name']}, on your word: {fears[0][1]['about']}")
+
+
+def stems(s):
+    """Its words, near enough: "sent the contracts" is "send the contract"."""
+    return {re.sub(r"(?<=\w{3})(?:ing|ed|e?s)$", "", {"sent": "send", "gave": "give", "told": "tell", "wrote": "write", "got": "get", "made": "make"}.get(w, w)) for w in norm(s).split() if w not in ("the", "a", "an", "it", "that", "to")}
 
 
 def settle(b, d, n, w, on):
@@ -2798,7 +2831,7 @@ def cmd_said(a, b):
         D, still = on(up), {d for d in on(L) if any(norm(x["about"]) == k for x in worries(deal_calls(b, d), d))} if t in WORRY else set()
         loose = sum((i, x["line"], k) in U for i, n, x in L if not deals_of(n))
         left, over = len(still) + loose, len(on(L) - still) if t in WORRY else 0
-        print(f"{t}: {L[0][2]['about']}. " + ("" if raised else "Only heard as settled, ") + f"{many(len({x[0] for x in up}), 'call')}, {many(len(D), 'deal')}" + (f" worth {total(b, [d for i, d in b.deals.items() if i in D])}" if D else "") + (f", left unanswered {many(left, 'time')}" if left else "") + (f", settled on {over}" if over else ""))
+        print(f"{t}: {L[0][2]['about']}. " + ("" if raised else "Only heard as settled, ") + f"{many(len({x[0] for x in up}), 'call')}, {many(len(D), 'deal')}" + (f" worth {total(b, [d for i, d in b.deals.items() if i in D])}" if any(d.get("amount") for i, d in b.deals.items() if i in D) else "") + (f", left unanswered {many(left, 'time')}" if left else "") + (f", settled on {over}" if over else ""))
         for i, _, x in sorted(up, key=lambda x: (x[0], x[2]["line"], k) not in U)[:3]:  # what is still open first
             print(f"    \"{x['quote']}\" ({x['who_said']}, line {x['line']} of {i})")
     if not G:

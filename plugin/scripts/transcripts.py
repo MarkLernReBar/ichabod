@@ -1,12 +1,12 @@
 """Read a transcript from any recorder into one shape. Standard library only, no network.
 
 A call is {title, start, timed, people: [{name, email, side}], turns: [{t, end, who, text}]}, times in seconds from the start."""
-import csv, functools, io, json, re, zipfile
+import collections, csv, functools, io, json, re, zipfile
 from datetime import date, datetime, timezone
 from xml.etree import ElementTree
 
 TIME = r"(?:\d{1,2}:\d{1,2}:\d{1,2}|\d{1,3}:\d{2})(?:[.,]\d{1,3})?(?:\s?[AaPp][Mm]\b)?"
-TEXT = ("text", "raw_text", "sentence", "content", "transcript_text", "words", "body")
+TEXT = ("text", "raw_text", "sentence", "content", "transcript_text", "speech", "words", "body")
 WHO = ("speaker_name", "speakerName", "display_name", "displayName", "speaker", "speaker_label", "participant", "author", "name", "who", "user", "source", "speakerId", "speaker_id")
 START = ("start", "start_time", "startTime", "start_timestamp", "startMs", "start_ms", "offset", "timestamp", "time", "ts", "t", "begin")
 END = ("end", "end_time", "endTime", "end_timestamp", "endMs", "end_ms")
@@ -702,9 +702,24 @@ def table(s):
     return None
 
 
+VOICE = ("speaker_name", "speakerName", "speaker", "speaker_label", "speakerId", "speaker_id")
+
+
 def rows_of(x):
     """The things said in this list, one row for each, or nothing if it isn't that kind of list."""
     rows = [r for r in x if isinstance(r, dict)]
+    if len(rows) > 1 and all(isinstance(r.get("transcript"), str) and pick(r, VOICE) is not None and not isinstance(pick(r, TEXT[:-2]), str) for r in rows) and not any(talk(r["transcript"]) or any(k in r for k in ("date", "title", "started", "call_id", "meeting_id")) for r in rows):  # Deepgram, MeetGeek, Avoma: what one voice said is its "transcript"
+        return [dict(r, text=r["transcript"], start=r["timestamps"][0] if pick(r, START) is None and isinstance(r.get("timestamps"), list) and r["timestamps"] else pick(r, START)) for r in rows]
+    if len(rows) > 1 and all(isinstance(r.get("word"), str) and pick(r, VOICE) is not None and pick(r, START) is not None for r in rows):  # a voice on every word
+        got = []
+        for r in rows:
+            w, v = pick(r, ("punctuated_word", "word")), pick(r, VOICE)
+            if got and got[-1]["speaker"] == v:
+                got[-1]["text"] += " " + w
+                got[-1]["end"] = pick(r, END)
+            else:
+                got.append({"speaker": v, "text": w, "start": pick(r, START), "end": pick(r, END)})
+        return got
     if rows and all("sentences" in r and "speakerId" in r for r in rows):  # Gong: monologues of sentences, in milliseconds
         return [dict(q, speakerId=r.get("speakerId"), start=(q.get("start") or 0) / 1000, end=(q.get("end") or 0) / 1000) for r in rows for q in r["sentences"] or [] if isinstance(q, dict)]
     if rows and all(isinstance(r.get("sentences"), list) and pick(r, WHO) is not None for r in rows):
@@ -775,7 +790,7 @@ def from_json(data, call):
                 call["start"], bad = moment(d.get(k), just_day=k.startswith("date"))
                 if bad and (d is meta[0] or re.search(r"20\d\d|\d[/.-]\d", str(d[k]))):
                     call["undated"] = call.get("undated") or bad
-        for k in ("parties", "calendar_invitees", "attendees", "meeting_attendees", "participants", "invitees", "people"):
+        for k in ("parties", "calendar_invitees", "attendees", "meeting_attendees", "participants", "invitees", "people", "speakers"):
             P = d.get(k) if isinstance(d.get(k), list) else []
             for p in [q.strip() for p in P if isinstance(p, str) for q in p.split(",")] + [p for p in P if not isinstance(p, str)]:
                 n, e = person(p)
@@ -786,7 +801,7 @@ def from_json(data, call):
                 side = None
                 if isinstance(p, dict):
                     a = str(p.get("affiliation") or "").lower()
-                    side = "us" if a in ("internal", "company") or p.get("is_external") is False else "them" if a in ("external", "non_company") or p.get("is_external") is True else None
+                    side = "us" if a in ("internal", "company") or p.get("is_external") is False or p.get("is_rep") is True else "them" if a in ("external", "non_company") or p.get("is_external") is True or p.get("is_rep") is False else None
                     mine = [str(p[q]) for q in ("speakerId", "speaker_id", "id") if p.get(q) is not None]
                     was = taken.setdefault(n.lower(), (mine, side, e))
                     if mine and was[0] and not set(mine) & set(was[0]) and (side and was[1] and side != was[1] or e and was[2] and str(e).split("@")[-1].lower() != str(was[2]).split("@")[-1].lower()):
@@ -1109,6 +1124,127 @@ def headed(L, i, rx=HEADING):
     return before is None or not HEAD.match(before) and (not L[i - 1].strip() or bool(re.match(r"\s*(#|\*\*|[^\w\s\x00-\x7f])", L[i])))
 
 
+STAMP = rf"(?:{TIME}|(?:\d{{1,2}}h ?)?\d{{1,3}}m ?\d{{1,2}}s)"
+BARE = rf"(?:[\[(]({STAMP})(?:\s*(?:-->|-|–|to)\s*{STAMP})?[\])]|({STAMP}))"  # a range only in brackets: "0:20 - 10:30 on Monday?" is a time and what was said
+AFTER = r"(?:\s*\|\s*|\s+[-–—]\s+)"  # what stands between a name and the words, where it isn't a colon or a tab
+NAMED = r"([^\t|:\[\]]{1,60}?)"
+WHOLE = [(re.compile(rx), k) for rx, k in (  # a turn to a line, and in which order: t for the time, n for the name
+    (rf"{BARE}\t+([^\t:]{{1,60}}?)\t+(\S.*)", "tn"), (rf"([^\t:]{{1,60}}?)\t+{BARE}\t+(\S.*)", "nt"),
+    (rf"{BARE}(?:{AFTER}|\s+){NAMED}(?:{AFTER}|\s*:\s+)(\S.*)", "tn"), (rf"{NAMED}(?:{AFTER}{BARE}{AFTER}|\s*:\s*{BARE}\s+)(\S.*)", "nt"),
+    (rf"{NAMED}\s*[\[(]({STAMP})[\])](?:\s*[-–—|])?\s+(\S.*)", "nt"),
+    (r"([^\t:]{1,60}?)\t+(\S.*)", "n"), (rf"{NAMED}(?:\s*\|\s*|\s*:\s+)(\S.*)", "n"), (r"\[([^\[\]\t:]{1,60})\]\s+(\S.*)", "n"))]
+OVER = [(re.compile(rx), k) for rx, k in ((rf"{NAMED}\s*[-–|,]?\s*{BARE}", "nt"), (rf"{BARE}\s*[-–|,]?\s*{NAMED}", "tn"))]  # a line that says who, over the words
+TOPICAL = set("monday tuesday wednesday thursday friday saturday sunday mon tue wed thu fri sat sun overview introduction intro pricing budget setup timeline risks risk decision decisions requirements feedback pros cons".split())  # these come back too, over a plan or a summary
+TITLES = set("speaker speakers name who person participant time timestamp start text words transcript said sentence".split())
+LISTS = re.compile(r"(?:owners?|assignees?|assigned to|tasks?|action items?|actions?|due(?: date)?|status|agenda|priority|to.?dos?|what|when|(?:next )?steps?|follow.?ups?|notes?|comments?|summary|topics?|sessions?|presenters?|reps?|stages?|deals?|features?|deadline)", re.I)  # over a plan or a list of who does what
+SPEECH = re.compile(r"[?？؟¿]|\b(?:i|im|ill|id|ive|we|were|well|weve|you|youre|your|me|my|our|us|yeah|yes|yep|no|ok|okay|thanks|thank|hi|hello|hey|sure|right|great|lets)\b", re.I)
+
+
+def laid_out(L):
+    """The turns of a transcript that keeps to one layout from its first turn to its last, whichever that is, and what to say about it. Or None.
+    Only asked where nothing else could tell the voices apart, so it has to be sure: a layout fits nearly every line, the names look like names and take turns, and what stands beside them is talk, not a plan, a log or notes."""
+    def seconds(v):
+        return secs(v)[0] if ":" in v else sum(int(n) * k for n, k in zip(re.findall(r"\d+", v)[::-1], (1, 60, 3600)))
+    rows, whole_line = [], []  # the line without its Markdown, was it marked as a heading, and is there a gap before it; and the line as it goes on from the one before
+    gap = True
+    for l in L:
+        bare = re.sub(r"\*\*|__|`", "", re.sub(r"^\s*(?:[>|•]\s*|[-*]\s+|#{1,6}\s+)*", "", l))
+        bare = re.sub(r"\s*\|?\s*$", "", bare).strip(" ")
+        if bare.strip("|-: \t"):
+            cells = [c.strip() for c in re.split(r"[|\t]", bare)]
+            if len(rows) < 4 and (len(cells) > 1 or l.lstrip()[:1] == "#") and any(LISTS.fullmatch(c) for c in cells):
+                return None
+            if len(rows) < 4 and len(cells) > 1 and all(c.lower() in TITLES or c.lower().split(" ")[0] in ("speaker", "start", "end") for c in cells):
+                rows, whole_line, gap = [], [], True  # the top of a table
+                continue
+            rows.append((bare, bool(re.match(r"\s*(?:>\s*)*(?:#{1,6}\s|\*\*[^*]+\*\*:?\s*$)", l)), gap))
+            whole_line.append(re.sub(r"\*\*|__|`", "", re.sub(r"^\s*(?:[>|]\s*)*|\s*\|\s*$", "", l)).strip())
+            gap = l.lstrip()[:1] == "#"
+        else:
+            gap = gap or not l.strip()
+    sure = lambda who: surely(who) and not all(w in TOPICAL for w in who.lower().split())
+    may = lambda who: maybe(who) and not re.search(r"[?!。！？]|\. (?!\w+$)", who) and not all(w in TOPICAL | OPENERS for w in who.lower().split())
+    role = lambda who: who.lower() in OURS | THEIRS
+
+    def judge(T, whole, skip=(), marked=False):
+        """T: (row, seconds, name, words) of each turn there may be. (how good, turns, names passed over)."""
+        T = [x for x in T if may(x[2])]
+        clock = bool(T) and T[0][1] is not None
+        n = {}
+        for x in T:
+            n[x[2]] = n.get(x[2], 0) + 1
+        keep, odd, was = [], [], 0
+        for k, x in enumerate(T):
+            fits = clock and x[1] >= was - 1 and all(x[1] <= y[1] + 1 for y in T[k + 1:k + 2])
+            if n[x[2]] > 1 and (x[2].lower() not in NOT_NAMES or role(x[2])) or (sure(x[2]) or fits) and (clock or keep) and (whole or fits or marked and not HEADING.match(x[2])):
+                keep.append(x)
+                was = x[1] if clock else 0
+            else:
+                odd.append(x[2])
+        T, who = keep, {x[2] for x in keep}
+        if len(who) < 2 or returns([x[2] for x in T]) < 2 or len([w for w in who if sure(w) or role(w)]) < 2 and not (clock and returns([x[2] for x in T]) > 5):
+            return None
+        if clock and (max(x[1] for x in T) == 0 or sum(b[1] < a[1] - 2 for a, b in zip(T, T[1:])) > len(T) * .03):
+            return None  # times that jump about are part of what is said
+        if whole and len(T) < .8 * (len(rows) - T[0][0]):
+            return None
+        out, at, cur, over = [], {x[0]: x for x in T}, None, None
+        for i, (l, _, _) in enumerate(rows):
+            if i in at:
+                cur = {"t": at[i][1], "end": None, "who": at[i][2], "text": at[i][3]}
+                out.append(cur)
+            elif cur and i > T[-1][0] and rows[i][1] and HEADING.match(l):  # "### Action items", after the last of them
+                over = " ".join(r[0] for r in rows[i:])
+                break
+            elif cur and i not in skip:
+                cur["text"] += " " + whole_line[i]
+        if sum(bool(x["text"].strip()) for x in out) < .8 * len(out):
+            return None
+        said = [re.sub(r"['’]", "", x["text"]) for x in out if x["text"].strip()]
+        english = len(re.findall(r"\b(?:the|and|to|of|is|for|a|in|it|that|with)\b", " ".join(said), re.I)) * 25 > sum(map(words, said))
+        if sum(bool(SPEECH.search(x)) for x in said) < (.3 * len(said) if english else 1 if not CJK_SAID.search("".join(said)) else 0):
+            return None
+        if sum(bool(re.match(r"(?:wants|asked|asks|will|sent|shared|called|booked|said|says|needs)\b", x, re.I)) for x in said) > .3 * len(said):
+            return None  # what somebody wrote about each of them
+        warn = [] if clock and not odd or all(" " in w and sure(w) for w in who) and not odd else [f"AN UNUSUAL LAYOUT, read as {', '.join(list(dict.fromkeys(x['who'] for x in out))[:6])} taking turns. Read the first lines, to see that each has their own words"]
+        if over:
+            warn.append(f"Left out, as notes that nobody said: \"{over[:80]}\"")
+        if odd:
+            warn.append(f"May also be somebody's name, but read as part of what the one before said: {', '.join(dict.fromkeys(odd[:6]))}")
+        share = sum(n[w] > 1 or sure(w) for w in who) / len(who), sum(sure(x[2]) for x in T) / len(T)
+        return (round(share[1], 1), -len(who) / len(T), len(T)), out, warn
+
+    def cut(rx, k, whole):
+        T = []
+        for i, (l, _, _) in enumerate(rows):
+            m = rx.fullmatch(l)
+            if m:
+                g = [x for x in m.groups() if x is not None]
+                T.append((i, seconds(g[k.index("t")]) if "t" in k else None, g[k.index("n")].strip(), g[len(k)] if whole else ""))
+        return T
+
+    stamp = [re.fullmatch(BARE, l) for l, _, _ in rows]
+    name = lambda i: 0 <= i < len(rows) and not stamp[i] and len(rows[i][0]) <= 60 and may(rows[i][0].rstrip(":"))
+    clocks = [i for i, m in enumerate(stamp) if m]
+    found = [judge(cut(rx, k, True), True) for rx, k in WHOLE]
+    found += [judge([x for x in cut(rx, k, False) if not stamp[x[0]]], False) for rx, k in OVER]  # "Dana Reyes 0m 9s"
+    for by in (-1, 1):  # a name, a time and the words, a line each; or the time first
+        T = [(i + by, seconds(stamp[i][1] or stamp[i][2]), rows[i + by][0].rstrip(": "), "") for i in clocks if name(i + by)]
+        found.append(judge(T, False, set(clocks)) if len(T) >= .8 * len(clocks) else None)
+    if not clocks:
+        full = lambda w: sure(w) and (" " in w and not CONTACT.fullmatch(w)) or role(w)
+        found.append(judge([(i, None, l.rstrip(": "), "") for i, (l, big, _) in enumerate(rows) if big and name(i)], False, marked=True))  # "### Dana Reyes"
+        T = [(i, None, l.rstrip(": "), "", new) for i, (l, _, new) in enumerate(rows) if name(i) and full(l.rstrip(": "))]
+        after = {x[2] for x in T if x[4]}
+        first = next((x[0] for x in T if x[4]), 0)
+        found.append(judge([x for x in T if x[4] or x[0] < first and x[2] in after and T[-1][0] > first], False, marked=True))  # a full name alone, after a gap: under a title there may be none
+    got = [x for x in found if x]
+    return max(got, key=lambda x: x[0])[1:] if got else None
+
+
+CJK_SAID = re.compile(f"[{CJK}]")
+
+
 def lines(s, call):
     top = s.split("\n")
     voice = lambda L: [m[1].strip() for m in (re.match(r"^\s*[-*•]?\s*\**([^:\n*]{1,50}?)\**\s*:\s*\**\s*\S", l) for l in L) if m and name_like(m[1])]
@@ -1138,7 +1274,7 @@ def lines(s, call):
     if stamp:
         call["start"] = call["start"] or moment(re.sub(r"[^\dZ]$", "", stamp[0].strip(" [")))[0]
     L = [DATED.sub(r"\1[\2]", LINKED.sub(r"\1\2", MARKDOWN.sub(r"\1 - \2", ADDED.sub("", l.replace("\\-", "-"))))) for l in s.split("\n")]
-    L = [l for l in L if not EXTRA.fullmatch(l.strip())]
+    L = [re.sub(r"^\s*#{1,6}\s+(?=\S.{0,80}\d:\d\d\W*$)", "", l) for l in L if not EXTRA.fullmatch(l.strip())]
     alone = [re.match(r"^\s*\**([^:\n*]{1,50}?)\**\s*:\s*\**\s*$", l) for l in L]
     if returns([m[1] for m in alone if m and name_like(m[1])]) > 3:  # "Dana Reyes:" on one line, and the words on the next
         L = "\n".join(l.rstrip() + " \0" if m and name_like(m[1]) else l for l, m in zip(L, alone)).replace("\0\n", "").split("\n")
@@ -1201,6 +1337,13 @@ def lines(s, call):
     if any(hit and re.search(r"[ap]m$", CLOCK.search(l)[2], re.I) for l, hit in zip(L, marked)):  # a clock on the wall
         for x in call["turns"]:
             x["wall"] = True
+    V, full = collections.Counter(x["who"] for x in call["turns"]), sum(bool(l.strip()) for l in L)
+    inside = sum(bool(re.match(rf"[\[(]?{TIME}[\])]?\s", x["text"])) for x in call["turns"]) > .8 * len(call["turns"])  # "Dana: 0:09 No problem"
+    if len(V) < 2 or inside or sum(v < 2 for v in V.values()) * 2 >= len(V) or len(call["turns"]) * 8 < full or sum(bool(CLOCK.search(l[:90])) for l in L) > 1.5 * len(call["turns"]):
+        T = laid_out(L)
+        if T and (len(V) < 2 or inside or len(T[0]) > 1.5 * len(call["turns"])):
+            call["turns"], first, head = T[0], first or 0, None
+            call["warn"] = [w for w in call.get("warn", []) if w.startswith("Left out")] + T[1]
     n = [x["who"] for x in call["turns"]]
     talk = len(set(n)) > 1 and len(n) > len(set(n))  # somebody speaks again after somebody else
     full = [l for l in L if l.strip()]

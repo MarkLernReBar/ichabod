@@ -26,7 +26,7 @@ Save the full transcript to a file as it came, without retyping it. A summary, n
 
 `C add file.vtt --title "Hartley: pilot review" --at 2026-12-18 --source fathom:8841 --person "Dana Reyes <dana@hartley.com>=them"`
 
-It reads captions (VTT, SRT), Word files, CSV, JSON and plain text in the layouts recorders write. Not a PDF, a web page or a recording.
+It reads captions (VTT, SRT), Word files, CSV, JSON, tables and plain text, also pasted, as long as each turn says who is speaking in the same way. Not a PDF, a web page or a recording. After `AN UNUSUAL LAYOUT`, read the first lines before anything else.
 - `--source` is the recorder's own id for that one call, so that it is never filed twice. Handed a file with no id you can see? Leave it out: a made-up one files the call again when the real one arrives.
 - `--at` is needed when the file has no date: ask or look it up, never guess. Take people from the calendar invite.
 - Leave out internal meetings, interviews and personal calls. An erased call is refused: `--again` only if the user asks for it back.

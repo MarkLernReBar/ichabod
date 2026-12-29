@@ -40,6 +40,73 @@ class Import(Base):
         return {d["name"]: d for d in C.Book(self.d).deals.values()}
 
     # ---- who said it
+
+    TURNS = [("Sam Ortiz", 3, "Hi Dana, thanks for making the time."), ("Dana Reyes", 9, "No problem. We have until half past."), ("Sam Ortiz", 15, "Where did you land on the rollout?"),
+             ("Dana Reyes", 21, "Our CFO has to sign it: forty thousand - that's the ceiling."), ("Sam Ortiz", 70, "Who else?"), ("Dana Reyes", 3675, "Just Priya. She's back on Monday, 9:30 works.")]
+    PASTED = {  # what people paste that no recorder's own export looks like
+        "a line each": "{w}\n{c}\n{x}\n\n", "a line each, no gaps": "{w}\n{c}\n{x}\n", "time, name, words": "{c}\n{w}\n{x}\n", "time name - words": "{c} {w} - {x}\n", "time - name - words": "{c} - {w} - {x}\n",
+        "tabs": "{c}\t{w}\t{x}\n", "tabs, name first": "{w}\t{c}\t{x}\n", "pipes": "{c} | {w} | {x}\n", "a table": "| {c} | {w} | {x} |\n", "name: time words": "{w}: {c} {x}\n",
+        "minutes and seconds": "{w} {m}m {s}s\n{x}\n\n", "code": "**{w}** `{c}`\n{x}\n\n",
+        "headings": "### {w}\n{x}\n\n", "tabs, no time": "{w}\t{x}\n", "a quotation": "> **{w}:** {x}\n>\n", "name (time) words": "{w} ({c}) {x}\n", "name [time] - words": "{w} [{c}] - {x}\n", "[name] words": "[{w}] {x}\n"}
+
+    def test_layouts_that_no_recorder_writes(self):
+        for kind, f in self.PASTED.items():
+            for names in ({}, {"Sam Ortiz": "Sam", "Dana Reyes": "Dana"}, {"Sam Ortiz": "Speaker 1", "Dana Reyes": "Speaker 2"}):
+                T = [(names.get(w, w), t, x) for w, t, x in self.TURNS]
+                raw = "".join(f.format(w=w, x=x, m=t // 60, s=t % 60, c=f"{t // 3600}:{t // 60 % 60:02}:{t % 60:02}" if t > 3599 else f"{t // 60}:{t % 60:02}") for w, t, x in T)
+                with self.subTest(kind, names=names):
+                    c = transcripts.parse(("| Time | Speaker | Text |\n|---|---|---|\n" if kind == "a table" else "") + raw)
+                    self.assertEqual([(x["who"], x["text"]) for x in c["turns"]], [(w, x) for w, _, x in T])
+                    self.assertEqual(c["timed"], "{c}" in f or "{m}" in f)
+                    if c["timed"]:
+                        self.assertEqual([x["t"] for x in c["turns"]], [t for _, t, _ in T])
+
+    def test_words_that_run_on_stay_with_who_said_them(self):
+        c = transcripts.parse("Sam\n0:03\nHi Dana.\nHow was it?\n\nDana\n0:09\nGood.\nMonday,\n9:30 works.\n\nSam\n0:20\nYes.\n\nDana\n0:25\nBye.\n")
+        self.assertEqual([(x["who"], x["text"]) for x in c["turns"]], [("Sam", "Hi Dana. How was it?"), ("Dana", "Good. Monday, 9:30 works."), ("Sam", "Yes."), ("Dana", "Bye.")])
+
+    def test_a_plan_or_a_summary_is_no_call(self):
+        for raw in ("9:00 Sam - Intro and goals\n9:30 Dana - Demo of the pilot\n10:00 Sam - Pricing\n10:30 Dana - Wrap up\n",
+                    "| Owner | Task |\n|---|---|\n| Sam | Send the contract |\n| Dana | Ask the CFO |\n| Sam | Book the engineers |\n| Dana | Reply to legal |\n",
+                    "### Pricing\nThey like it.\n### Setup\nFour months.\n### Pricing\nForty thousand.\n### Setup\nPhased.\n",
+                    "0:00 - Intro - they greet\n3:10 - Pricing - forty thousand\n12:40 - Setup - four months\n20:00 - Pricing - agreed\n25:00 - Setup - phased\n",
+                    "Monday\t9:00\tDemo\nTuesday\t10:00\tReview\nMonday\t11:00\tCall\nTuesday\t12:00\tLunch\n"):
+            with self.subTest(raw[:20]):
+                try:
+                    self.assertEqual({x["who"] for x in transcripts.parse(raw)["turns"]}, {"Unknown"})
+                except ValueError:
+                    pass
+
+    def test_short_answers_without_punctuation_are_words(self):
+        T = [("Sam Ortiz", "hi dana thanks for making the time today"), ("Dana Reyes", "sure"), ("Sam Ortiz", "who else is involved in the decision"), ("Dana Reyes", "okay"), ("Sam Ortiz", "great"),
+             ("Dana Reyes", "we looked at a few others and it is $40000 - $45000 a year"), ("Sam Ortiz", "right"), ("Dana Reyes", "i think so"), ("Sam Ortiz", "can you send the contract by friday"), ("Dana Reyes", "yeah")]
+        for f in ("{c}\n{w}\n{x}\n", "{c}\t{w}\t{x}\n", "{c} {w} - {x}\n", "### {w}\n{x}\n", "### {w}\n\n{x}\n\n", "**{w}**\n{x}\n\n"):
+            for top in ("", "# Rollout call\n\n", "Attendees: Sam Ortiz, Dana Reyes, Priya Nair\n\n"):
+                with self.subTest(f, top=top):
+                    c = transcripts.parse(top + "".join(f.format(w=w, x=x, c=f"0:{5 + 5 * i:02}") for i, (w, x) in enumerate(T)))
+                    self.assertEqual([(x["who"], x["text"]) for x in c["turns"]], T)
+
+    def test_notes_after_a_call_are_not_said_on_it(self):
+        c = transcripts.parse("".join(f"### {w}\n{x}\n\n" for w, _, x in self.TURNS) + "### Action items\nSam sends the contract.\n")
+        self.assertEqual([(x["who"], x["text"]) for x in c["turns"]], [(w, x) for w, _, x in self.TURNS])
+
+    def test_what_a_speech_service_answers(self):
+        T, n = self.TURNS, lambda w: int(w[0] == "D")
+        want = [x for _, _, x in T]
+        shapes = {
+            "Deepgram, utterances": {"results": {"channels": [{"alternatives": [{"transcript": " ".join(want), "words": []}]}], "utterances": [{"start": t, "end": t + 2, "channel": 0, "transcript": x, "speaker": n(w), "id": str(t)} for w, t, x in T]}},
+            "Deepgram, words": {"results": {"channels": [{"alternatives": [{"transcript": " ".join(want), "words": [{"word": y.lower(), "punctuated_word": y, "start": t + i * .1, "end": t + i * .1 + .1, "speaker": n(w)} for w, t, x in T for i, y in enumerate(x.split())]}]}]}},
+            "Avoma": {"transcript": [{"speaker_id": n(w), "transcript": x, "timestamps": [t, t + 1]} for w, t, x in T], "speakers": [{"id": 0, "name": "Sam Ortiz", "is_rep": True}, {"id": 1, "name": "Dana Reyes", "is_rep": False}]},
+            "MeetGeek": {"meeting_id": "m", "pagination": {"next_cursor": None}, "sentences": [{"id": t, "speaker": w, "timestamp": f"2026-12-18T1{t // 3600}:{t // 60 % 60:02}:{t % 60:02}Z", "transcript": x} for w, t, x in T]},
+            "Attio": {"data": {"transcript": [{"speech": x, "start_time": t, "end_time": t + 2, "speaker": {"name": w}} for w, t, x in T], "raw_transcript": ""}}}
+        for kind, raw in shapes.items():
+            with self.subTest(kind):
+                c = transcripts.parse(json.dumps(raw))
+                self.assertEqual([x["text"] for x in c["turns"]], want)
+                self.assertEqual(len({x["who"] for x in c["turns"]}), 2)
+                self.assertTrue(c["timed"])
+        self.assertEqual({p["name"]: p["side"] for p in transcripts.parse(json.dumps(shapes["Avoma"]))["people"]}, {"Sam Ortiz": "us", "Dana Reyes": "them"})
+
     def test_a_speaker_with_an_odd_name_keeps_their_words(self):
         """The buyer's "no" was printed as the end of the seller's own sentence."""
         for who in ("Priya N.", "Robert Hale Jr.", "dana reyes", "dana@hartley.example", "+1 555-010-2233", "15550102233", "Dana | Hartley", "2nd floor room", "The Hartley Haulage Boardroom With Many People", "Dana Reyes, PhD", "田中"):
