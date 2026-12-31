@@ -37,3 +37,15 @@ Found something wrong? [Open an issue](https://github.com/MarkLernReBar/ichabod/
 | `tests` | `python3 -m unittest discover -s tests` |
 
 MIT license. Not affiliated with any of the products named here.
+
+## Other Claude plugins in this suite
+
+Five free plugins that replace everyday business software inside Claude. Every fact links to its source and people make the decisions.
+
+| Plugin | What it replaces |
+| --- | --- |
+| [Horseman CRM](https://github.com/MarkLernReBar/horseman-crm) | Headless CRM with quote-linked deal updates and undo |
+| **Ichabod** (this repo) | Sales call analysis, deal risk, and coaching tied to transcript quotes |
+| [Van Tassel](https://github.com/MarkLernReBar/van-tassel) | Hiring, blind application review, and mobile interview scorecards |
+| [Van Winkle](https://github.com/MarkLernReBar/van-winkle) | RFP and security questionnaire answers inside the customer's Excel or Word file |
+| [Tarry](https://github.com/MarkLernReBar/tarry) | Project scheduling that forecasts finish dates and cascade delays |
